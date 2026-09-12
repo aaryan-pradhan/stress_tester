@@ -1,0 +1,227 @@
+[
+  {
+    "name": "accepted",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.594,
+    "response": "ACCEPTED! Passed 100 rigorous stress tests."
+  },
+  {
+    "name": "wrong-answer-every-7th",
+    "expect": "WRONG_ANSWER",
+    "got": "WRONG_ANSWER",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.506,
+    "response": "WRONG ANSWER on Test #1"
+  },
+  {
+    "name": "bug-1-in-1000-inputs",
+    "expect": "WRONG_ANSWER",
+    "got": "ACCEPTED",
+    "strict": false,
+    "same_class": false,
+    "seconds": 0.587,
+    "response": "ACCEPTED! Passed 100 rigorous stress tests."
+  },
+  {
+    "name": "compile-error",
+    "expect": "COMPILE_ERROR",
+    "got": "COMPILE_ERROR",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.352,
+    "response": "COMPILATION ERROR: Your submitted C++ code failed to compile. Check for invisible characters."
+  },
+  {
+    "name": "trailing-space",
+    "expect": "ACCEPTED",
+    "got": "WRONG_ANSWER",
+    "strict": false,
+    "same_class": false,
+    "seconds": 0.503,
+    "response": "WRONG ANSWER on Test #1"
+  },
+  {
+    "name": "no-trailing-newline",
+    "expect": "ACCEPTED",
+    "got": "WRONG_ANSWER",
+    "strict": false,
+    "same_class": false,
+    "seconds": 0.5,
+    "response": "WRONG ANSWER on Test #1"
+  },
+  {
+    "name": "float-within-tolerance",
+    "expect": "ACCEPTED",
+    "got": "WRONG_ANSWER",
+    "strict": false,
+    "same_class": false,
+    "seconds": 0.506,
+    "response": "WRONG ANSWER on Test #1"
+  },
+  {
+    "name": "float-exact-mode",
+    "expect": "WRONG_ANSWER",
+    "got": "WRONG_ANSWER",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.505,
+    "response": "WRONG ANSWER on Test #1"
+  },
+  {
+    "name": "infinite-loop",
+    "expect": "TIME_LIMIT",
+    "got": "TIME_LIMIT",
+    "strict": true,
+    "same_class": true,
+    "seconds": 2.504,
+    "response": "TIME LIMIT EXCEEDED (2s) in User Code on Test #1"
+  },
+  {
+    "name": "sleeps-forever",
+    "expect": "TIME_LIMIT",
+    "got": "TIME_LIMIT",
+    "strict": true,
+    "same_class": true,
+    "seconds": 2.514,
+    "response": "TIME LIMIT EXCEEDED (2s) in User Code on Test #1"
+  },
+  {
+    "name": "out-of-bounds-read",
+    "expect": "RUNTIME_ERROR",
+    "got": "RUNTIME_ERROR",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.544,
+    "response": "RUNTIME ERROR (Signal 11) in User Code on Test #1"
+  },
+  {
+    "name": "uncaught-exception",
+    "expect": "RUNTIME_ERROR",
+    "got": "RUNTIME_ERROR",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.503,
+    "response": "RUNTIME ERROR (Signal 6) in User Code on Test #1"
+  },
+  {
+    "name": "correct-output-exit-code-1",
+    "expect": "RUNTIME_ERROR",
+    "got": "ACCEPTED",
+    "strict": false,
+    "same_class": false,
+    "seconds": 0.587,
+    "response": "ACCEPTED! Passed 100 rigorous stress tests."
+  },
+  {
+    "name": "memory-bomb",
+    "expect": "MEMORY_LIMIT",
+    "got": "RUNTIME_ERROR",
+    "strict": false,
+    "same_class": true,
+    "seconds": 0.514,
+    "response": "RUNTIME ERROR (Signal 6) in User Code on Test #1"
+  },
+  {
+    "name": "output-flood",
+    "expect": "OUTPUT_LIMIT",
+    "got": "RUNTIME_ERROR",
+    "strict": false,
+    "same_class": true,
+    "seconds": 0.496,
+    "response": "RUNTIME ERROR (Signal 13) in User Code on Test #1"
+  },
+  {
+    "name": "oracle-too-slow",
+    "expect": "REFERENCE_ERROR",
+    "got": "REFERENCE_ERROR",
+    "strict": true,
+    "same_class": true,
+    "seconds": 2.501,
+    "response": "TIME LIMIT EXCEEDED (2s) in Brute Force on Test #1"
+  },
+  {
+    "name": "generator-crash",
+    "expect": "REFERENCE_ERROR",
+    "got": "REFERENCE_ERROR",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.306,
+    "response": "GENERATOR ERROR (Signal 6) on Test #1"
+  },
+  {
+    "name": "oracle-compile-error",
+    "expect": "REFERENCE_ERROR",
+    "got": "REFERENCE_ERROR",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.233,
+    "response": "COMPILATION ERROR: The AI's Brute Force code failed to compile."
+  },
+  {
+    "name": "input-100000-values",
+    "expect": "ACCEPTED",
+    "got": "REFERENCE_ERROR",
+    "strict": false,
+    "same_class": false,
+    "seconds": 0.471,
+    "response": "GENERATOR ERROR (Signal 13) on Test #1"
+  },
+  {
+    "name": "output-200000-lines",
+    "expect": "ACCEPTED",
+    "got": "RUNTIME_ERROR",
+    "strict": false,
+    "same_class": false,
+    "seconds": 0.163,
+    "response": "RUNTIME ERROR (Signal 13) in User Code on Test #1"
+  },
+  {
+    "name": "70kb-output-wrong-last-line",
+    "expect": "WRONG_ANSWER",
+    "got": "REFERENCE_ERROR",
+    "strict": false,
+    "same_class": false,
+    "seconds": 0.166,
+    "response": "RUNTIME ERROR (Signal 13) in Brute Force on Test #1"
+  },
+  {
+    "name": "stderr-debug-noise",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.798,
+    "response": "ACCEPTED! Passed 100 rigorous stress tests."
+  },
+  {
+    "name": "reads-until-eof",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.551,
+    "response": "ACCEPTED! Passed 100 rigorous stress tests."
+  },
+  {
+    "name": "global-state-fresh-per-test",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.547,
+    "response": "ACCEPTED! Passed 100 rigorous stress tests."
+  },
+  {
+    "name": "time-seeded-generator",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "strict": true,
+    "same_class": true,
+    "seconds": 0.328,
+    "response": "ACCEPTED! Passed 100 rigorous stress tests."
+  }
+]

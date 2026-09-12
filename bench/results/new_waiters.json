@@ -1,0 +1,10 @@
+{
+  "waiters": 500,
+  "job_seconds": 8.38661453099985,
+  "all_got_verdict": true,
+  "http_requests": 501,
+  "equivalent_2s_poll_requests": 2096,
+  "server_threads_during_wait": "536",
+  "server_rss_during_wait": "15616 kB",
+  "delivery_spread_seconds": 0.10211151700013943
+}

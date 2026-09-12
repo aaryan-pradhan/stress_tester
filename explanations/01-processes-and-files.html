@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Processes, files, fork and exec · Concurrent Code Evaluation Server</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="style.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script defer src="render.js"></script>
+</head>
+<body>
+<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Prerequisite 1 · Processes</span></div>
+    <span class="stage-tag">Prerequisite 1</span>
+    <h1 class="title">Processes, files, fork and exec</h1>
+    <p class="dek">What a running program is to the Linux kernel, how one program starts another, and how the parent finds out what happened. Every later page builds on these few system calls.</p>
+  </header>
+  <main>
+
+    <div class="recap"><span class="box-label">Uses</span>nothing: this is the first page. You only need to know what a compiled C or C++ program is.</div>
+
+    <section id="s1">
+      <h2>1. Programs, processes and system calls</h2>
+      <p>A <em class="term">program</em> is a file on disk, such as <code>candidate.bin</code>. A <em class="term">process</em> is one running copy of a program: its memory, its CPU register values, and the resources the kernel lets it use. Run the same binary twice and you get two processes. The kernel names each with a <em class="term">PID</em> (process ID), a small positive integer.</p>
+      <p>A process can't touch hardware, other processes or files directly. It asks the kernel through a <em class="term">system call</em>, a controlled jump into kernel code: <code>read</code>, <code>write</code>, <code>fork</code>, <code>execve</code>, <code>wait4</code> and so on. System calls are much more expensive than ordinary function calls, because the CPU switches privilege mode and the kernel validates every argument. Counting system calls per test is a useful way to reason about speed.</p>
+    </section>
+
+    <section id="s2">
+      <h2>2. File descriptors</h2>
+      <p>When a process opens something it can read or write, the kernel returns a <em class="term">file descriptor</em> (fd): a small integer that indexes that process's table of open files. The "file" can be a disk file, a pipe, a network socket or an in-memory file. They all share the same <code>read(fd, buf, n)</code> and <code>write(fd, buf, n)</code> calls, which is why one event loop can later watch them all.</p>
+      <div class="tbl-wrap">
+      <table>
+        <thead><tr><th class="num">fd</th><th>Name</th><th>What C++ uses it for</th></tr></thead>
+        <tbody>
+          <tr><td class="num">0</td><td>standard input (stdin)</td><td><code>std::cin</code>, <code>scanf</code></td></tr>
+          <tr><td class="num">1</td><td>standard output (stdout)</td><td><code>std::cout</code>, <code>printf</code></td></tr>
+          <tr><td class="num">2</td><td>standard error (stderr)</td><td><code>std::cerr</code></td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p>A program never knows what its fd 0 really is. A judge can therefore feed it a test by arranging for fd 0 to be a file or pipe that holds the test's bytes, and capture the answer by arranging for fd 1 to point somewhere it can read back.</p>
+      <p>Two properties matter later. <strong>Short reads and writes:</strong> <code>read</code> may return fewer bytes than asked for, so robust code loops until it has what it needs. <strong>End of file:</strong> <code>read</code> returns 0 only when no writer can ever send more, which is how <code>while (std::cin &gt;&gt; x)</code> knows to stop.</p>
+    </section>
+
+    <section id="s3">
+      <h2>3. fork: one process becomes two</h2>
+      <p><code>fork()</code> creates a <em class="term">child process</em> that is a near-exact copy of the caller (the <em class="term">parent</em>). It has the same memory contents, the same open file descriptors and the same position in the code. The call returns twice, once in each process, and the return value tells them apart:</p>
+      <div class="eq">
+        \[ \texttt{fork()} = \begin{cases} 0 &amp; \text{in the child} \\ \text{PID of the child} &amp; \text{in the parent} \\ -1 &amp; \text{on failure (no child created)} \end{cases} \]
+        <p class="note">Both processes continue from the line after <code>fork()</code>. The child's memory is a copy, so later changes in one process are invisible to the other.</p>
+      </div>
+      <p>Copying all memory up front would be slow, so Linux uses <em class="term">copy-on-write</em>. Parent and child initially share the same physical pages, marked read-only. A page is copied only when one of them writes to it. A fork therefore costs roughly "copy the page tables", not "copy the whole program", which is why forking a small, already-loaded program is cheap.</p>
+      <div class="figure">
+        <svg viewBox="0 0 620 170" width="620" height="170" role="img" aria-label="Timeline: a parent process calls fork, then parent and child run side by side">
+          <line x1="20" y1="50" x2="600" y2="50" stroke="var(--accent)" stroke-width="2"/>
+          <text x="20" y="35" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--ink)">parent (PID 100)</text>
+          <circle cx="200" cy="50" r="6" fill="var(--accent)"/>
+          <text x="200" y="75" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--ink)" text-anchor="middle">fork()</text>
+          <path d="M200 56 C 230 120, 260 125, 300 125" stroke="var(--good)" stroke-width="2" fill="none"/>
+          <line x1="300" y1="125" x2="600" y2="125" stroke="var(--good)" stroke-width="2"/>
+          <text x="320" y="150" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--good)">child (PID 101): fork() returned 0</text>
+          <text x="320" y="35" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--accent)">parent: fork() returned 101</text>
+        </svg>
+        <figcaption>After fork, both processes run the same code; only the return value differs.</figcaption>
+      </div>
+    </section>
+
+    <section id="s4">
+      <h2>4. exec: replace the program, keep the process</h2>
+      <p>The <code>exec</code> family (<code>execve</code>, <code>execlp</code>, ...) throws away the calling process's program and loads another one into it. The PID stays the same and <strong>open file descriptors stay open</strong> (unless marked close-on-exec, section 6). Memory and code are replaced, and caught signals go back to their default actions. Some process attributes survive, notably resource limits and pending timers (<a href="02-ipc-and-signals.html#s7">prerequisite 2, section 7</a>).</p>
+      <p>The classic way to run another program is therefore <em class="term">fork + exec</em>: fork a child, rearrange its file descriptors, then exec the target program in the child. <code>posix_spawn</code> packages the same steps into one call and is the safer choice inside a multi-threaded program, because a forked child of a threaded process may only call a small set of async-signal-safe functions before it execs.</p>
+      <div class="callout impl">
+        <span class="box-label">In the code · both styles appear</span>
+        <p>The original engine (<code>fuzzer.c</code>, now removed) did <strong>fork + exec for every program on every test</strong>: three execs per test. The new engine uses <code>posix_spawn</code> from its worker threads to start <code>g++</code> (<code>compile_one</code> in <code>src/engine.c</code>) and to start each test program <strong>once</strong> (<code>spawn_fsrv</code>). After that it only forks. <a href="09-part-4-fuzzing-engine.html">Part 4</a> shows why exec is the expensive step.</p>
+      </div>
+    </section>
+
+    <section id="s5">
+      <h2>5. dup2: pointing stdin and stdout somewhere else</h2>
+      <p><code>dup2(oldfd, newfd)</code> makes <code>newfd</code> refer to the same open file as <code>oldfd</code>, closing whatever <code>newfd</code> referred to before. This is how a child's stdin or stdout gets redirected before exec.</p>
+      <div class="worked">
+        <span class="box-label">Worked example · feed a test through stdin</span>
+        <p>The parent has a file descriptor 7 open on a file containing <code>3 4\n</code>. In the child it calls <code>dup2(7, 0)</code> and then <code>close(7)</code>. Now fd 0 is that file. When the program later runs <code>std::cin &gt;&gt; a &gt;&gt; b</code>, it reads <code>a = 3</code>, <code>b = 4</code>, and the next read returns end of file. The program never learns that its "keyboard" was a file.</p>
+      </div>
+    </section>
+
+    <section id="s6">
+      <h2>6. Inherited descriptors and close-on-exec</h2>
+      <p>Because exec keeps descriptors open, a child can accidentally inherit descriptors meant for someone else, such as another job's pipe or a client's socket. That causes two classic bugs. Resources leak. Worse, a pipe never reports end of file, because a forgotten copy of its write end is still open in some unrelated process.</p>
+      <p>The fix is the <em class="term">close-on-exec</em> flag (<code>O_CLOEXEC</code>). A descriptor with this flag is closed automatically at exec. <code>dup2</code> clears the flag on the new descriptor, so the one you deliberately place at fd 0, 1, 3 or 4 survives and everything else vanishes.</p>
+      <div class="callout impl">
+        <span class="box-label">In the code · every descriptor is created close-on-exec</span>
+        <p>Pipes use <code>pipe2(..., O_CLOEXEC)</code>, sockets use <code>SOCK_CLOEXEC</code>, memfds use <code>MFD_CLOEXEC</code>, and glibc opens POSIX message queues with close-on-exec. The only descriptors a test program inherits are the ones <code>posix_spawn</code> duplicates into place.</p>
+        <p>One subtle trap is handled by <code>lift_fd</code> in <code>src/engine.c</code>. The spawn duplicates the request pipe onto fd 3 and the response pipe onto fd 4. If the response pipe happened to <em>be</em> fd 3, the first duplication would overwrite it before the second one read it. Moving any pipe numbered 4 or below to fd 10 or above first rules that out.</p>
+      </div>
+    </section>
+
+    <section id="s7">
+      <h2>7. wait: how the parent learns what happened</h2>
+      <p>A finished child doesn't disappear. It stays in the process table as a <em class="term">zombie</em> holding its exit information until the parent collects it with <code>wait</code>, <code>waitpid</code> or <code>wait4</code>. Collecting it is called <em class="term">reaping</em>. <code>wait4</code> additionally returns a <em class="term">rusage</em> record with the child's CPU time and peak memory.</p>
+      <p>The information arrives packed into one integer, the <em class="term">wait status</em>. On Linux:</p>
+      <div class="eq">
+        \[ \text{status} = \begin{cases} c \times 256 &amp; \text{the child exited normally with code } c \\ s \;(+\,128 \text{ if a core dump was written}) &amp; \text{the child was killed by signal } s \end{cases} \]
+        <p class="note">Macros decode it: <code>WIFEXITED</code> and <code>WEXITSTATUS</code> for the first case, <code>WIFSIGNALED</code> and <code>WTERMSIG</code> for the second. A shell prints a killed program's result as \(128 + s\).</p>
+      </div>
+      <div class="worked">
+        <span class="box-label">Worked example · three children, three statuses</span>
+        <p><strong>Returns 0 from main:</strong> \(c = 0\), status \(= 0 \times 256 = 0\). <code>WIFEXITED</code> is true, <code>WEXITSTATUS</code> is 0.</p>
+        <p><strong>Prints a correct answer, then returns 1:</strong> \(c = 1\), status \(= 256\). <code>WEXITSTATUS</code> is 1. A judge that only checks for signals would call this a pass.</p>
+        <p><strong>Reads far out of bounds:</strong> the kernel sends <code>SIGSEGV</code>, which is signal 11. The status is 11, or \(11 + 128 = 139\) with a core dump. In the container, <code>echo "1 2" | ./oob; echo $?</code> printed <strong>139</strong>, which is \(128 + 11\).</p>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">In the code · the old engine checked only one of the two cases</span>
+        <p><code>fuzzer.c</code> tested <code>WIFSIGNALED</code> but never <code>WEXITSTATUS</code>. A program that printed the right output and returned 1 was reported <code>ACCEPTED</code> (regression case <code>correct-output-exit-code-1</code>). The new verdict module treats any non-zero exit code as a runtime error (<code>cc_run_outcome</code> in <code>src/verdict.c</code>).</p>
+      </div>
+    </section>
+
+    <section id="s8">
+      <h2>8. Zombies in a long-running server</h2>
+      <p>A server that forks children and never reaps them accumulates zombies. Each one costs little, but they fill the process table and the per-user process limit.</p>
+      <div class="callout impl">
+        <span class="box-label">In the code · observed in the original engine</span>
+        <p>The old accept loop called <code>waitpid(-1, NULL, WNOHANG)</code> once per new connection, right after forking the handler. At that moment the new handler is still running, so each call reaps at most one <em>earlier</em> child. In the macOS audit run, 5 handler processes were still zombies after 25 tickets. The new engine reaps every process it starts. It waits on each <code>g++</code>, each fork server, and inside the fork server each per-test child (<code>wait4</code> in <code>src/forkserver.c</code>).</p>
+      </div>
+    </section>
+
+    <section id="s9">
+      <h2>9. What runs between exec and main()</h2>
+      <p>For a dynamically linked program (the default for <code>g++</code>), <code>main()</code> is far from the first code that runs after exec:</p>
+      <ol>
+        <li>the kernel maps the binary and starts the <em class="term">dynamic loader</em> (<code>ld-linux</code>);</li>
+        <li>the loader maps shared libraries (<code>libc</code>, <code>libstdc++</code>) and resolves symbols;</li>
+        <li>each library's <em class="term">constructor</em> functions run. These are marked in C with <code>__attribute__((constructor))</code>;</li>
+        <li>the program's own C++ static initialisers run: global objects and globals with non-constant initialisers;</li>
+        <li><code>main()</code> is called.</li>
+      </ol>
+      <p>The environment variable <em class="term"><code>LD_PRELOAD</code></em> tells the loader to load an extra library first, and step 3 runs its constructors too. So a preloaded library gets control inside the target program before any of the program's own code has run, without recompiling the program.</p>
+      <div class="callout impl">
+        <span class="box-label">In the code · the basis of the fork server</span>
+        <p><code>lib/libccfs.so</code> is preloaded into the generator, oracle and candidate. Its constructor, <code>cc_forkserver_init</code> in <code>src/forkserver.c</code>, forks once per test. Each child simply <em>returns</em> from the constructor and continues with steps 4 and 5, so every test gets freshly initialised globals. <a href="09-part-4-fuzzing-engine.html">Part 4</a> walks through it line by line.</p>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">Be careful · what "undefined behaviour" means for a judge</span>
+        <p>A regression case was first written as a null-pointer write, expected to crash. Under <code>g++ -O2</code> it didn't: the disassembly showed the compiler had deleted the write, because writing through a null pointer is undefined behaviour, which the optimiser may assume never happens. The program exited 0 with no output, and the judge correctly reported <code>WRONG_ANSWER</code>. The same source crashed with SIGSEGV under clang on macOS. Crash-or-not for invalid code depends on the compiler, so the case was replaced with an out-of-bounds read the optimiser can't remove.</p>
+      </div>
+    </section>
+
+    <div class="recap"><span class="box-label">Carried forward</span>process and PID · system call cost · file descriptors 0/1/2 and end of file · fork with copy-on-write · exec keeps descriptors · posix_spawn · dup2 redirection · O_CLOEXEC and the lift_fd trap · wait status encoding (\(c \times 256\) or signal \(s\); shell shows \(128+s\)) · reaping and zombies · loader, constructors, static initialisers, LD_PRELOAD.</div>
+  </main>
+  <div class="pager">
+    <a href="index.html"><span class="lbl">Back</span>← Contents</a>
+    <a class="next" href="02-ipc-and-signals.html"><span class="lbl">Next</span>Prerequisite 2 · IPC and signals →</a>
+  </div>
+</div>
+</body>
+</html>

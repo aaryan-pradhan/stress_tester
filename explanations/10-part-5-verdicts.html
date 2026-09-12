@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Part 5: Verification and verdicts · Concurrent Code Evaluation Server</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="style.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script defer src="render.js"></script>
+</head>
+<body>
+<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Part 5 · Verdicts</span></div>
+    <span class="stage-tag">Part 5</span>
+    <h1 class="title">Verification and the verdict publisher</h1>
+    <p class="dek">Turning raw bytes and exit statuses into one verdict: buffers that grow to fit any output, a comparator that ignores whitespace but never rounds integers, a signal monitor that gets the blame right, and the publisher that wakes every waiting client.</p>
+  </header>
+  <main>
+
+    <div class="recap"><span class="box-label">Uses</span>wait status from <a href="01-processes-and-files.html#s7">page 1, section 7</a> · signals, rlimits, CPU vs wall time from <a href="02-ipc-and-signals.html#s5">page 2, sections 5–7</a> · condition variables and broadcast from <a href="03-threads-and-locks.html#s5">page 3, section 5</a> · framing and nonces from <a href="04-network-and-event-loops.html#s5">page 4, section 5</a> · token comparison, tolerance and blame from <a href="05-stress-testing.html#s5">prerequisite 5, sections 5–6</a> · the job table from <a href="07-part-2-state-and-queues.html#s3">Part 2, section 3</a> · the trailer and epoll loop from <a href="09-part-4-fuzzing-engine.html#s5">Part 4, sections 5–6</a>.</div>
+
+    <section id="s0">
+      <div class="spec-quote">
+        <span class="box-label">Architecture brief · Verification &amp; Verdict Module</span>
+        <blockquote>"Dynamic Delimited Stream Buffers: Isolates output chunks using a strict ---EOF--- marker. Whitespace-Agnostic Token Comparator: Diffs the Oracle and Candidate outputs safely. Signal Monitor: Catches segfaults (Runtime Error) or stalls (Time Limit Exceeded) from the child processes. Verdict Publisher: Writes the final result to the Job State Table and triggers pthread_cond_broadcast to wake up the Client Waiter Thread."</blockquote>
+      </div>
+      <p>"Delimited stream buffers" are growable buffers read until the nonce marker (page 4, section 5). The "token comparator" is prerequisite 5, section 5. The "signal monitor" decodes wait statuses (page 1, section 7) and the limits from page 2. The "verdict publisher" is the broadcast side of the condition-variable pattern (page 3, section 5).</p>
+    </section>
+
+    <section id="s1">
+      <h2>1. Dynamic delimited stream buffers</h2>
+      <p>Each fork server's response goes into its own <code>buf_t</code>: a pointer, a length and a capacity. Before every read, <code>buf_reserve</code> makes sure 64 KiB are free, doubling the capacity (from 4,096 bytes) whenever needed. After a test is judged the length resets to 0 but the capacity stays, so a job with large outputs reallocates only during its first large test.</p>
+      <div class="worked">
+        <span class="box-label">Worked example · growing to fit 1,288,895 bytes</span>
+        <p>Before the last read the buffer must hold roughly \(1{,}288{,}950 + 65{,}536 = 1{,}354{,}486\) bytes, output plus trailer plus the 64 KiB reserve. \(2^{20} = 1{,}048{,}576\) is too small; \(2^{21} = 2{,}097{,}152\) fits. Starting at \(4{,}096 = 2^{12}\) that's \(21 - 12 = 9\) doublings. Because every doubling copies at most the current size, total copying stays under twice the final size, so growth costs \(O(n)\) overall.</p>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">In the code · "strict ---EOF--- marker" became a nonce marker</span>
+        <p>The brief's literal <code>---EOF---</code> would let a program end its own output early just by printing that line. The implemented marker is <code>---EOF-&lt;16 random hex digits&gt;---</code>, chosen fresh for each job, followed by the exit information. And because a fork server writes the trailer only after its child has exited, no program output can arrive after it.</p>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">In the original · fixed buffers were the problem, not the delimiter</span>
+        <p><code>fuzzer.c</code> read into fixed 65,536-byte arrays and silently stopped at 65,535 bytes. Where a child was still writing, closing the pipe killed it with SIGPIPE, which was reported as a runtime error in whichever program it hit (<a href="02-ipc-and-signals.html#s2">page 2, section 2</a>).</p>
+      </div>
+    </section>
+
+    <section id="s2">
+      <h2>2. The whitespace-agnostic token comparator</h2>
+      <p><code>cc_compare_tokens</code> in <code>src/compare.c</code> walks both outputs with two cursors. <code>next_token</code> skips whitespace and returns a pointer and length for the next token, so nothing is copied or allocated. The work is one pass over each output, \(O(|a| + |b|)\). Two tokens match if:</p>
+      <ol>
+        <li>their bytes are identical; or</li>
+        <li><code>float_tolerance</code> \(\varepsilon \gt 0\), both parse as real numbers, at least one contains <code>.</code>, <code>e</code> or <code>E</code>, and \(|a-b| \le \varepsilon\) or \(|a-b| \le \varepsilon|a|\).</li>
+      </ol>
+      <p>A token counts as a real number only if it consists of digits, signs, <code>.</code>, <code>e</code> and <code>E</code>, contains a digit, is under 128 characters and parses completely with <code>strtod</code> to a finite value. <code>nan</code>, <code>inf</code> and hex literals therefore only ever match byte for byte. The first mismatch is reported with its 1-based token index and both tokens, truncated to 60 characters, or <code>&lt;end of output&gt;</code> when one side ran out.</p>
+      <div class="worked">
+        <span class="box-label">Worked example · regression case 70kb-output-wrong-last-line</span>
+        <p>The oracle prints 1 to 13,500, one per line; the candidate prints 1 to 13,499 and then 99999. Tokens 1 to 13,499 match byte for byte. Token 13,500 is <code>13500</code> vs <code>99999</code>: different bytes, and tolerance is 0. Verdict: <em>"Wrong answer on test 1: token 13500 expected "13500", got "99999"."</em> That's exactly what the clean run returned.</p>
+      </div>
+      <div class="callout result">
+        <span class="box-label">Result · tests/unit/test_compare.c (passes)</span>
+        <p>Whitespace-only differences match (<code>"3\n"</code> vs <code>"3"</code>, <code>"a\r\nb\r\n"</code> vs <code>"a b"</code>). Content differences don't (<code>yes</code> vs <code>YES</code>, <code>12</code> vs <code>1 2</code>, extra or missing tokens). Reals match within tolerance, including relative error for <code>2000000000.5</code> vs <code>2000000001.0</code>. Integers never match with tolerance (<code>1000000000000000001</code> vs <code>1000000000000000000</code>). Mismatch positions and tokens are correct.</p>
+      </div>
+    </section>
+
+    <section id="s3">
+      <h2>3. The signal monitor</h2>
+      <p><code>cc_run_outcome</code> in <code>src/verdict.c</code> classifies one run from its trailer fields, checking in this order:</p>
+      <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Order</th><th>Condition</th><th>Outcome</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>wait status −1 (fork failed)</td><td>spawn failed</td></tr>
+          <tr><td>2</td><td>killed by the wall-clock backstop, <strong>or</strong> CPU time &gt; limit, <strong>or</strong> SIGXCPU, <strong>or</strong> SIGPROF</td><td>time limit</td></tr>
+          <tr><td>3</td><td>SIGXFSZ</td><td>output limit</td></tr>
+          <tr><td>4</td><td>SIGABRT and stderr contains <code>std::bad_alloc</code></td><td>memory limit</td></tr>
+          <tr><td>5</td><td>any other signal</td><td>runtime error (signal named)</td></tr>
+          <tr><td>6</td><td>normal exit with a non-zero code</td><td>runtime error (exit code)</td></tr>
+          <tr><td>7</td><td>otherwise</td><td>OK</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p>Time comes first because a program stopped for running too long is killed by a signal (SIGPROF, SIGXCPU or SIGKILL), and should be reported as slow, not as crashed. CPU time over the limit counts even after a normal exit: <code>ITIMER_PROF</code> fires at limit + 50 ms, so a program finishing between those two points still exceeded the limit.</p>
+      <div class="tbl-wrap">
+      <table>
+        <caption>Evidence from the clean regression run</caption>
+        <thead><tr><th>Case</th><th>What the monitor saw</th><th>Verdict</th></tr></thead>
+        <tbody>
+          <tr><td>infinite-loop</td><td>SIGPROF after 1,050 ms CPU</td><td>TIME_LIMIT</td></tr>
+          <tr><td>sleeps-forever</td><td>SIGKILL from the backstop at 2,207 ms wall, 0.48 ms CPU</td><td>TIME_LIMIT</td></tr>
+          <tr><td>out-of-bounds-read</td><td>signal 11, SIGSEGV</td><td>RUNTIME_ERROR</td></tr>
+          <tr><td>uncaught-exception</td><td>signal 6, SIGABRT, no bad_alloc</td><td>RUNTIME_ERROR</td></tr>
+          <tr><td>correct-output-exit-code-1</td><td>exit code 1</td><td>RUNTIME_ERROR</td></tr>
+          <tr><td>memory-bomb</td><td>SIGABRT with <code>std::bad_alloc</code> under 256 MiB <code>RLIMIT_AS</code></td><td>MEMORY_LIMIT</td></tr>
+          <tr><td>output-flood</td><td>SIGXFSZ at 64 MiB, after 26.8 ms of CPU</td><td>OUTPUT_LIMIT</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">Be careful · the edges of the memory verdict</span>
+        <p>"Memory limit" is inferred from stderr text. A C++ program that catches <code>bad_alloc</code> itself, or a C program whose <code>malloc</code> returns NULL and then dereferences it, is reported as a runtime error. A process killed by the kernel's out-of-memory killer gets SIGKILL and is reported as a runtime error "possibly out of memory". Precise memory accounting would need cgroups.</p>
+      </div>
+    </section>
+
+    <section id="s4">
+      <h2>4. Judging a test, and assigning blame</h2>
+      <p><code>cc_judge_test</code> combines the oracle's and candidate's outcomes with the comparison:</p>
+      <ol>
+        <li><strong>Candidate crashed</strong>, exited non-zero, or hit the memory or output limit: that verdict, whatever the oracle did, because a crash is a bug on its own.</li>
+        <li><strong>Oracle failed in any way:</strong> <code>REFERENCE_ERROR</code>. The correct answer is unknown, so the candidate can't be judged.</li>
+        <li><strong>Candidate exceeded the time limit:</strong> <code>TIME_LIMIT</code>. This is checked after the oracle, because if both are slow the test is probably too big, which is the generator's fault.</li>
+        <li><strong>Tokens differ:</strong> <code>WRONG_ANSWER</code>.</li>
+      </ol>
+      <p>Generator failures are checked before either program runs (<code>cc_judge_generator</code>) and are always <code>REFERENCE_ERROR</code>.</p>
+      <div class="worked">
+        <span class="box-label">Worked example · four combinations</span>
+        <p><strong>Oracle killed at 2,208 ms, candidate fine:</strong> rule 2, REFERENCE_ERROR. That's regression case <code>oracle-too-slow</code>; the original engine reported it as "TIME LIMIT EXCEEDED (2s) in Brute Force".</p>
+        <p><strong>Oracle killed, candidate SIGSEGV:</strong> rule 1, RUNTIME_ERROR. The crash is real regardless.</p>
+        <p><strong>Oracle exit code 3, candidate over the time limit:</strong> rule 2 comes before rule 3, REFERENCE_ERROR.</p>
+        <p><strong>Both fine, outputs <code>1 2 3</code> vs <code>1 9 3</code>:</strong> rule 4, "Wrong answer on test 42: token 2 expected "2", got "9"." All four are asserted in <code>tests/unit/test_verdict.c</code>.</p>
+      </div>
+    </section>
+
+    <section id="s5">
+      <h2>5. The verdict publisher</h2>
+      <p>When the epoll loop stops, whether by first failure, all tests passing, or an internal error, <code>run_job</code> builds one JSON document with cJSON:</p>
+      <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Always</th><th>On a failing test</th><th><code>stats</code></th></tr></thead>
+        <tbody>
+          <tr><td><code>ticket</code>, <code>status</code>, <code>message</code>, <code>tests_run</code>, <code>tests_total</code>, <code>seed</code>, limits</td><td><code>failed_test</code>, <code>test_seed</code>, <code>input</code>, <code>expected</code>, <code>output</code> (each at most 2,000 printable bytes), or <code>compile_log</code></td><td><code>queued_ms</code>, <code>compile_ms</code>, <code>exec_ms</code>, <code>server_total_ms</code>, <code>distinct_inputs</code>, <code>tests_per_sec</code>, <code>mean_test_wall_us</code>, <code>mean_candidate_cpu_us</code>, max CPU per test for candidate and oracle</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p>It then cleans up (fork servers reaped, ticket directory deleted), and calls <code>cc_jt_publish</code>: lock the job's mutex, store the terminal state and the document, <code>pthread_cond_broadcast</code>, unlock. Every client waiter on that ticket wakes, copies the document under the mutex, and writes it to its socket after unlocking, so slow network writes never happen while holding the lock.</p>
+      <div class="callout result">
+        <span class="box-label">Result · verdicts and delivery (clean runs)</span>
+        <p><strong>Regression suite: 25/25</strong> expected verdicts, repeated in three separate runs of the suite. <strong>Fan-out:</strong> 500 clients waiting on one ticket all received the verdict, within 0.102 s of each other.</p>
+      </div>
+      <p><strong>What this supports.</strong> Every verdict rule and limit in this page produced the intended result on a case built to trigger it, and one broadcast reached 500 waiters. <strong>What it doesn't.</strong> The suite has 25 cases written by the same author as the rules, so it shows the rules behave as designed, not that the design covers every way a submission can misbehave. The 0.102 s spread includes 500 Python client threads reading responses, not only the server's wake-ups.</p>
+    </section>
+
+    <div class="recap"><span class="box-label">Carried forward</span>growable buffers doubling from 4,096, 64 KiB read reserve, 9 doublings for 1.29 MB, O(n) total copying · nonce marker instead of literal ---EOF--- · zero-copy token walk, tolerance rule, real-number parse limits, mismatch reporting · outcome order: spawn → time → output → memory → signal → exit code → OK · memory-verdict edge cases · blame rules 1–4 and generator first · result document fields and 2,000-byte snippets · publish = lock, store, broadcast, unlock; write to sockets outside the lock · 25/25 in three runs; 500-waiter fan-out spread 0.102 s, with its limits.</div>
+  </main>
+  <div class="pager">
+    <a href="09-part-4-fuzzing-engine.html"><span class="lbl">Back</span>← Part 4 · Fuzzing engine</a>
+    <a class="next" href="11-results-and-takeaways.html"><span class="lbl">Next</span>Results and takeaways →</a>
+  </div>
+</div>
+</body>
+</html>

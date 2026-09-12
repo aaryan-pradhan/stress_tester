@@ -1,0 +1,58 @@
+12:48:52.887 [master] listening on :8080 | AI threads 32 | execution threads 2 (4 CPUs) | queue depth 64 | pipe 1048576 B | fork server /app/lib/libccfs.so
+12:48:57.418 [exec] 3dfb5bb2-6955-4cf8-a9e3-a47f6b8068ad ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:48:57.921 [exec] 09ae271a-3e50-4a09-a9a8-597c2f72d724 WRONG_ANSWER after 8/10000 tests: Wrong answer on test 8: token 1 expected "793370", got "793371".
+12:48:58.689 [exec] 73706d02-4446-49fb-bc55-626642d103fb WRONG_ANSWER after 711/10000 tests: Wrong answer on test 711: token 1 expected "866517", got "866518".
+12:48:58.695 [exec] 21edac50-f871-4007-8a9f-7515f19b7639 COMPILE_ERROR after 0/10 tests: The candidate failed to compile.
+12:48:59.588 [exec] 21954a28-63a3-40c2-b4eb-873641419fe9 ACCEPTED after 1000/1000 tests: Passed all 1000 tests.
+12:49:00.465 [exec] 54335c63-c8b1-4281-b385-be299478ecf5 ACCEPTED after 1000/1000 tests: Passed all 1000 tests.
+12:49:01.357 [exec] 1370142d-7865-46c8-a9fb-e324eab15127 ACCEPTED after 1000/1000 tests: Passed all 1000 tests.
+12:49:01.858 [exec] 3640b91c-59ae-41c3-96b2-eae20d779a5b WRONG_ANSWER after 1/1000 tests: Wrong answer on test 1: token 1 expected "0.432399513", got "0.4323995".
+12:49:03.407 [exec] 97a894f2-2933-4f4d-9494-41d4d913e0d3 TIME_LIMIT after 1/10 tests: Candidate used 1050 ms CPU time (limit 1000 ms) on test 1.
+12:49:06.110 [exec] 32c2b8d4-7b87-4142-a9b1-551e35f44e33 TIME_LIMIT after 1/10 tests: Candidate killed after 2207 ms wall time (CPU limit 1000 ms) on test 1.
+12:49:06.642 [exec] 677cf06d-f919-401d-a2be-ae94808e21a5 RUNTIME_ERROR after 1/10 tests: Candidate killed by signal 11: SIGSEGV (segmentation fault) on test 1.
+12:49:07.136 [exec] 49e2420c-c453-49a1-9211-c7cda5072ecb RUNTIME_ERROR after 1/10 tests: Candidate killed by signal 6: SIGABRT (abort, failed assert or uncaught exception) on test 1.
+12:49:07.635 [exec] 02fc5f3d-2881-4211-9f6c-354444aec4dd RUNTIME_ERROR after 1/100 tests: Candidate exited with code 1 on test 1.
+12:49:08.139 [exec] 6aea696c-64b6-4364-a18a-c62c9adc2e35 MEMORY_LIMIT after 1/10 tests: Candidate threw std::bad_alloc (address-space limit reached) on test 1.
+12:49:08.683 [exec] b9cd7352-e34a-4fb8-80d2-c3d6598840b1 OUTPUT_LIMIT after 1/10 tests: Candidate exceeded the output limit (SIGXFSZ) on test 1.
+12:49:11.394 [exec] f1d9a0ae-bfb7-4202-8eaa-21e41c92d0a0 REFERENCE_ERROR after 1/10 tests: Oracle (reference solution) killed after 2208 ms wall time (CPU limit 1000 ms) on test 1, so the candidate can't be judged.
+12:49:11.688 [exec] 2994a7e9-0d9d-46f0-a81c-9c45654b9998 REFERENCE_ERROR after 1/10 tests: Generator killed by signal 6: SIGABRT (abort, failed assert or uncaught exception) on test 1.
+12:49:11.809 [exec] a8c871df-1763-4f58-a328-7a1980eecfd4 REFERENCE_ERROR after 0/10 tests: The oracle failed to compile.
+12:49:13.271 [exec] c413b4c1-6a0b-4828-85cf-471a6b722a8b ACCEPTED after 50/50 tests: Passed all 50 tests.
+12:49:13.842 [exec] 335b5d6d-0635-429f-842b-3a5e1e83d3f6 ACCEPTED after 50/50 tests: Passed all 50 tests.
+12:49:14.005 [exec] 1b6f5b55-928c-4ca6-ad67-973bdd50702c WRONG_ANSWER after 1/5 tests: Wrong answer on test 1: token 13500 expected "13500", got "99999".
+12:49:16.388 [exec] 659141d7-adb2-4b51-af6d-d520e0173142 ACCEPTED after 1000/1000 tests: Passed all 1000 tests.
+12:49:17.629 [exec] f0193c73-6be8-4bbc-9a87-71011c184e15 ACCEPTED after 2000/2000 tests: Passed all 2000 tests.
+12:49:18.875 [exec] 6bb2165e-3a37-43a2-af68-7048e2644473 ACCEPTED after 2000/2000 tests: Passed all 2000 tests.
+12:49:19.808 [exec] d9f9a001-2214-41a7-84a5-718e3aa86b69 ACCEPTED after 2000/2000 tests: Passed all 2000 tests.
+12:49:47.202 [exec] 2bb77b1e-7a51-4001-b8ec-42c371514213 ACCEPTED after 100/100 tests: Passed all 100 tests.
+12:49:47.712 [exec] e9c0a60f-aac4-4238-8e2a-5fd4754c3661 ACCEPTED after 100/100 tests: Passed all 100 tests.
+12:49:48.218 [exec] 755a20f3-718f-429d-9166-12f48b33cd8a ACCEPTED after 100/100 tests: Passed all 100 tests.
+12:49:48.721 [exec] 2c4663a1-2cc4-4314-bce4-cab7b3fc602c ACCEPTED after 100/100 tests: Passed all 100 tests.
+12:49:49.229 [exec] 77529fb9-8701-4ab0-860e-a56a4ea83efe ACCEPTED after 100/100 tests: Passed all 100 tests.
+12:49:53.589 [exec] a40dcce5-7c19-496f-9ae4-3ecc7efaa124 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:49:57.920 [exec] 72ac23f6-33a9-47ea-82da-b0a9048f062c ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:50:02.426 [exec] 12daaa89-3487-4170-97f5-95d8fcd0772d ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:50:03.041 [exec] 88f24473-fc57-4ad3-82bf-0894afddf0c0 ACCEPTED after 100/100 tests: Passed all 100 tests.
+12:50:03.617 [exec] 7149bd55-b9b5-4106-b2c9-a9ade3c72461 ACCEPTED after 100/100 tests: Passed all 100 tests.
+12:50:04.196 [exec] d29afceb-2e5b-46d7-afcd-aba60f1ea14e ACCEPTED after 100/100 tests: Passed all 100 tests.
+12:50:04.806 [exec] a7e9c6d5-4f28-4036-935e-c22e58ee9907 ACCEPTED after 100/100 tests: Passed all 100 tests.
+12:50:05.388 [exec] f8b61ab2-a039-463a-befe-5f61e9d584f9 ACCEPTED after 100/100 tests: Passed all 100 tests.
+12:50:15.696 [exec] f1ce365f-306e-4954-8b32-a225e8967e6c ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:50:25.815 [exec] d6b89fd4-27a1-4a87-92d3-71f2ebd5697c ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:50:35.910 [exec] ecc09c11-2b28-4db1-b3dc-20aeb55c31f1 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:50:42.217 [exec] bee0f4f4-db45-47a9-a1d9-37bcdf1251fb ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:50:46.841 [exec] 49f61947-029d-48bf-bd99-7c9686d43268 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:50:46.879 [exec] cdca687e-e4d9-4128-abce-eda3b7aae3d8 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:50:51.533 [exec] 91a63bf6-be4e-4dd3-8f30-09a5b9246ada ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:50:51.544 [exec] fb66ea1a-0155-4886-974f-7bd10e18af16 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:50:56.140 [exec] def604a0-7f38-48a3-825c-e67816fc39cd ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:50:56.158 [exec] b27211c5-38f5-4e7b-b995-708111f9ea19 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:51:00.744 [exec] 206e7ae5-a461-44ea-a422-c9e995f0d396 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:51:00.752 [exec] dc686ff5-adbb-47a5-8f02-0c4d51cc3e13 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:51:05.373 [exec] 8e242168-4244-45f0-9a23-710b06b6d87d ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:51:05.388 [exec] f53988c2-3c9f-44bb-83d8-bf2a33f995a3 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:51:09.949 [exec] 72e00f0f-f7cb-404d-8b1a-faba22a25ee8 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:51:09.959 [exec] 645969c8-ff5b-4106-acfc-f88f6b28182a ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:51:14.548 [exec] 9bc5c2a8-c450-4c22-b926-ea0ec715ff94 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:51:14.554 [exec] 3f53ad05-c444-4f8f-8436-80d1c4e082d2 ACCEPTED after 10000/10000 tests: Passed all 10000 tests.
+12:51:24.732 [exec] 6d9eb796-6ad5-4231-bc28-56ced7ab955c ACCEPTED after 2000/2000 tests: Passed all 2000 tests.

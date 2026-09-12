@@ -1,0 +1,168 @@
+== regression | host loadavg { 2.29 2.91 3.35 } | 2026-09-12 18:18:53
+PASS  accepted                       expect ACCEPTED         got ACCEPTED           4.41s  tests_run=10000  Passed all 10000 tests.
+PASS  wrong-answer-every-7th         expect WRONG_ANSWER     got WRONG_ANSWER       0.50s  tests_run=8  Wrong answer on test 8: token 1 expected "793370", got "793371".
+PASS  bug-1-in-1000-inputs           expect WRONG_ANSWER     got WRONG_ANSWER       0.77s  tests_run=711  Wrong answer on test 711: token 1 expected "866517", got "866518".
+PASS  compile-error                  expect COMPILE_ERROR    got COMPILE_ERROR      0.01s  tests_run=0  The candidate failed to compile.
+PASS  trailing-space                 expect ACCEPTED         got ACCEPTED           0.89s  tests_run=1000  Passed all 1000 tests.
+PASS  no-trailing-newline            expect ACCEPTED         got ACCEPTED           0.88s  tests_run=1000  Passed all 1000 tests.
+PASS  float-within-tolerance         expect ACCEPTED         got ACCEPTED           0.89s  tests_run=1000  Passed all 1000 tests.
+PASS  float-exact-mode               expect WRONG_ANSWER     got WRONG_ANSWER       0.50s  tests_run=1  Wrong answer on test 1: token 1 expected "0.432399513", got "0.4323995".
+PASS  infinite-loop                  expect TIME_LIMIT       got TIME_LIMIT         1.55s  tests_run=1  Candidate used 1050 ms CPU time (limit 1000 ms) on test 1.
+PASS  sleeps-forever                 expect TIME_LIMIT       got TIME_LIMIT         2.70s  tests_run=1  Candidate killed after 2207 ms wall time (CPU limit 1000 ms) on test 1.
+PASS  out-of-bounds-read             expect RUNTIME_ERROR    got RUNTIME_ERROR      0.53s  tests_run=1  Candidate killed by signal 11: SIGSEGV (segmentation fault) on test 1.
+PASS  uncaught-exception             expect RUNTIME_ERROR    got RUNTIME_ERROR      0.49s  tests_run=1  Candidate killed by signal 6: SIGABRT (abort, failed assert or uncaught exception) on test 1.
+PASS  correct-output-exit-code-1     expect RUNTIME_ERROR    got RUNTIME_ERROR      0.50s  tests_run=1  Candidate exited with code 1 on test 1.
+PASS  memory-bomb                    expect MEMORY_LIMIT     got MEMORY_LIMIT       0.50s  tests_run=1  Candidate threw std::bad_alloc (address-space limit reached) on test 1.
+PASS  output-flood                   expect OUTPUT_LIMIT     got OUTPUT_LIMIT       0.54s  tests_run=1  Candidate exceeded the output limit (SIGXFSZ) on test 1.
+PASS  oracle-too-slow                expect REFERENCE_ERROR  got REFERENCE_ERROR    2.71s  tests_run=1  Oracle (reference solution) killed after 2208 ms wall time (CPU limit 1000 ms) on test 1, so the candidate can't be judged.
+PASS  generator-crash                expect REFERENCE_ERROR  got REFERENCE_ERROR    0.29s  tests_run=1  Generator killed by signal 6: SIGABRT (abort, failed assert or uncaught exception) on test 1.
+PASS  oracle-compile-error           expect REFERENCE_ERROR  got REFERENCE_ERROR    0.12s  tests_run=0  The oracle failed to compile.
+PASS  input-100000-values            expect ACCEPTED         got ACCEPTED           1.46s  tests_run=50  Passed all 50 tests.
+PASS  output-200000-lines            expect ACCEPTED         got ACCEPTED           0.57s  tests_run=50  Passed all 50 tests.
+PASS  70kb-output-wrong-last-line    expect WRONG_ANSWER     got WRONG_ANSWER       0.16s  tests_run=1  Wrong answer on test 1: token 13500 expected "13500", got "99999".
+PASS  stderr-debug-noise             expect ACCEPTED         got ACCEPTED           2.38s  tests_run=1000  Passed all 1000 tests.
+PASS  reads-until-eof                expect ACCEPTED         got ACCEPTED           1.24s  tests_run=2000  Passed all 2000 tests.
+PASS  global-state-fresh-per-test    expect ACCEPTED         got ACCEPTED           1.25s  tests_run=2000  Passed all 2000 tests.
+PASS  time-seeded-generator          expect ACCEPTED         got ACCEPTED           0.93s  tests_run=2000  Passed all 2000 tests.
+
+25/25 cases passed
+-- regression: host stayed awake
+== old-regression | host loadavg { 2.40 2.88 3.33 } | 2026-09-12 18:19:21
+accepted                       expect ACCEPTED         got ACCEPTED           0.59s  ACCEPTED! Passed 100 rigorous stress tests.
+wrong-answer-every-7th         expect WRONG_ANSWER     got WRONG_ANSWER       0.51s  WRONG ANSWER on Test #1
+bug-1-in-1000-inputs           expect WRONG_ANSWER     got ACCEPTED           0.59s  ACCEPTED! Passed 100 rigorous stress tests.
+compile-error                  expect COMPILE_ERROR    got COMPILE_ERROR      0.35s  COMPILATION ERROR: Your submitted C++ code failed to compile. Check fo
+trailing-space                 expect ACCEPTED         got WRONG_ANSWER       0.50s  WRONG ANSWER on Test #1
+no-trailing-newline            expect ACCEPTED         got WRONG_ANSWER       0.50s  WRONG ANSWER on Test #1
+float-within-tolerance         expect ACCEPTED         got WRONG_ANSWER       0.51s  WRONG ANSWER on Test #1
+float-exact-mode               expect WRONG_ANSWER     got WRONG_ANSWER       0.51s  WRONG ANSWER on Test #1
+infinite-loop                  expect TIME_LIMIT       got TIME_LIMIT         2.50s  TIME LIMIT EXCEEDED (2s) in User Code on Test #1
+sleeps-forever                 expect TIME_LIMIT       got TIME_LIMIT         2.51s  TIME LIMIT EXCEEDED (2s) in User Code on Test #1
+out-of-bounds-read             expect RUNTIME_ERROR    got RUNTIME_ERROR      0.54s  RUNTIME ERROR (Signal 11) in User Code on Test #1
+uncaught-exception             expect RUNTIME_ERROR    got RUNTIME_ERROR      0.50s  RUNTIME ERROR (Signal 6) in User Code on Test #1
+correct-output-exit-code-1     expect RUNTIME_ERROR    got ACCEPTED           0.59s  ACCEPTED! Passed 100 rigorous stress tests.
+memory-bomb                    expect MEMORY_LIMIT     got RUNTIME_ERROR      0.51s  RUNTIME ERROR (Signal 6) in User Code on Test #1
+output-flood                   expect OUTPUT_LIMIT     got RUNTIME_ERROR      0.50s  RUNTIME ERROR (Signal 13) in User Code on Test #1
+oracle-too-slow                expect REFERENCE_ERROR  got REFERENCE_ERROR    2.50s  TIME LIMIT EXCEEDED (2s) in Brute Force on Test #1
+generator-crash                expect REFERENCE_ERROR  got REFERENCE_ERROR    0.31s  GENERATOR ERROR (Signal 6) on Test #1
+oracle-compile-error           expect REFERENCE_ERROR  got REFERENCE_ERROR    0.23s  COMPILATION ERROR: The AI's Brute Force code failed to compile.
+input-100000-values            expect ACCEPTED         got REFERENCE_ERROR    0.47s  GENERATOR ERROR (Signal 13) on Test #1
+output-200000-lines            expect ACCEPTED         got RUNTIME_ERROR      0.16s  RUNTIME ERROR (Signal 13) in User Code on Test #1
+70kb-output-wrong-last-line    expect WRONG_ANSWER     got REFERENCE_ERROR    0.17s  RUNTIME ERROR (Signal 13) in Brute Force on Test #1
+stderr-debug-noise             expect ACCEPTED         got ACCEPTED           0.80s  ACCEPTED! Passed 100 rigorous stress tests.
+reads-until-eof                expect ACCEPTED         got ACCEPTED           0.55s  ACCEPTED! Passed 100 rigorous stress tests.
+global-state-fresh-per-test    expect ACCEPTED         got ACCEPTED           0.55s  ACCEPTED! Passed 100 rigorous stress tests.
+time-seeded-generator          expect ACCEPTED         got ACCEPTED           0.33s  ACCEPTED! Passed 100 rigorous stress tests.
+
+old engine: 15/25 exact verdicts, 17/25 correct pass/fail/blame class
+-- old-regression: host stayed awake
+== old-concurrency | host loadavg { 2.21 2.81 3.29 } | 2026-09-12 18:19:41
+old engine 1 concurrent correct tickets: 1/1 ACCEPTED, wall 0.59s, verdicts ['ACCEPTED']
+old engine 5 concurrent correct tickets: 5/5 ACCEPTED, wall 0.87s, verdicts ['ACCEPTED', 'ACCEPTED', 'ACCEPTED', 'ACCEPTED', 'ACCEPTED']
+old engine 8 concurrent correct tickets: 8/8 ACCEPTED, wall 1.43s, verdicts ['ACCEPTED', 'ACCEPTED', 'ACCEPTED', 'ACCEPTED', 'ACCEPTED', 'ACCEPTED', 'ACCEPTED', 'ACCEPTED']
+-- old-concurrency: host stayed awake
+== new-throughput | host loadavg { 2.44 2.84 3.30 } | 2026-09-12 18:19:46
+a+b        tests=100    median end-to-end 0.51s | compile 464 ms | exec 39 ms | 397 us/test | 2518 tests/s
+a+b        tests=10000  median end-to-end 4.36s | compile 463 ms | exec 3896 ms | 390 us/test | 2566 tests/s
+sort-1000  tests=100    median end-to-end 0.58s | compile 483 ms | exec 97 ms | 974 us/test | 1026 tests/s
+sort-1000  tests=10000  median end-to-end 10.12s | compile 476 ms | exec 9641 ms | 964 us/test | 1037 tests/s
+-- new-throughput: host stayed awake
+== new-concurrency | host loadavg { 2.77 2.89 3.29 } | 2026-09-12 18:20:37
+1 concurrent 10,000-test jobs: 1/1 ACCEPTED | wall 4.44s | latency min 4.44s max 4.44s | slowest job exec 3980 ms | 2250 tests/s overall
+2 concurrent 10,000-test jobs: 2/2 ACCEPTED | wall 4.66s | latency min 4.62s max 4.66s | slowest job exec 4169 ms | 4290 tests/s overall
+4 concurrent 10,000-test jobs: 4/4 ACCEPTED | wall 9.28s | latency min 4.65s max 9.28s | slowest job exec 4180 ms | 4311 tests/s overall
+8 concurrent 10,000-test jobs: 8/8 ACCEPTED | wall 18.40s | latency min 4.59s max 18.39s | slowest job exec 4116 ms | 4349 tests/s overall
+-- new-concurrency: host stayed awake
+== new-waiters | host loadavg { 3.22 3.00 3.31 } | 2026-09-12 18:21:16
+{
+  "waiters": 500,
+  "job_seconds": 8.38661453099985,
+  "all_got_verdict": true,
+  "http_requests": 501,
+  "equivalent_2s_poll_requests": 2096,
+  "server_threads_during_wait": "536",
+  "server_rss_during_wait": "15616 kB",
+  "delivery_spread_seconds": 0.10211151700013943
+}
+-- new-waiters: host stayed awake
+== old-timing | host loadavg { 2.95 2.95 3.29 } | 2026-09-12 18:21:26
+old engine a+b tests=100 run=1: 0.59s ACCEPTED
+old engine a+b tests=100 run=2: 0.55s ACCEPTED
+old engine a+b tests=100 run=3: 0.55s ACCEPTED
+old engine a+b tests=100 run=4: 0.55s ACCEPTED
+old engine a+b tests=100 run=5: 0.55s ACCEPTED
+old engine a+b tests=10000 run=1: 8.96s ACCEPTED
+old engine a+b tests=10000 run=2: 8.97s ACCEPTED
+old engine a+b tests=10000 run=3: 9.01s ACCEPTED
+old engine tests=100: median 0.55s end to end (5.53 ms/test incl. compile)
+old engine tests=10000: median 8.97s end to end (0.90 ms/test incl. compile)
+-- old-timing: host stayed awake
+== new-isolation | host loadavg { 2.92 2.94 3.27 } | 2026-09-12 18:21:59
+{
+  "reference_job_baseline_s": [
+    {
+      "client_s": 1.242,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 463,
+      "exec_ms": 776,
+      "server_total_ms": 1241
+    },
+    {
+      "client_s": 1.246,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 471,
+      "exec_ms": 772,
+      "server_total_ms": 1246
+    },
+    {
+      "client_s": 1.24,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 463,
+      "exec_ms": 775,
+      "server_total_ms": 1239
+    }
+  ],
+  "reference_job_during_24_llm_calls_s": [
+    {
+      "client_s": 1.255,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 470,
+      "exec_ms": 781,
+      "server_total_ms": 1254
+    },
+    {
+      "client_s": 1.251,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 463,
+      "exec_ms": 785,
+      "server_total_ms": 1250
+    },
+    {
+      "client_s": 1.256,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 461,
+      "exec_ms": 792,
+      "server_total_ms": 1255
+    }
+  ],
+  "llm_jobs_accepted": 24,
+  "llm_jobs_total_s": 21.32799233500009,
+  "healthz_mid_load": {
+    "jobs": 30,
+    "waiters": 0,
+    "ai_queue": 0,
+    "exec_queue": 0,
+    "queue_capacity": 64,
+    "ai_threads": 32,
+    "exec_threads": 2,
+    "tests_executed": 12000
+  }
+}
+-- new-isolation: host stayed awake
+done

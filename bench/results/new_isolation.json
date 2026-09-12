@@ -1,0 +1,66 @@
+{
+  "reference_job_baseline_s": [
+    {
+      "client_s": 1.242,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 463,
+      "exec_ms": 776,
+      "server_total_ms": 1241
+    },
+    {
+      "client_s": 1.246,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 471,
+      "exec_ms": 772,
+      "server_total_ms": 1246
+    },
+    {
+      "client_s": 1.24,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 463,
+      "exec_ms": 775,
+      "server_total_ms": 1239
+    }
+  ],
+  "reference_job_during_24_llm_calls_s": [
+    {
+      "client_s": 1.255,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 470,
+      "exec_ms": 781,
+      "server_total_ms": 1254
+    },
+    {
+      "client_s": 1.251,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 463,
+      "exec_ms": 785,
+      "server_total_ms": 1250
+    },
+    {
+      "client_s": 1.256,
+      "status": "ACCEPTED",
+      "queued_ms": 0,
+      "compile_ms": 461,
+      "exec_ms": 792,
+      "server_total_ms": 1255
+    }
+  ],
+  "llm_jobs_accepted": 24,
+  "llm_jobs_total_s": 21.32799233500009,
+  "healthz_mid_load": {
+    "jobs": 30,
+    "waiters": 0,
+    "ai_queue": 0,
+    "exec_queue": 0,
+    "queue_capacity": 64,
+    "ai_threads": 32,
+    "exec_threads": 2,
+    "tests_executed": 12000
+  }
+}

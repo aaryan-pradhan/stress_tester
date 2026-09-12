@@ -1,0 +1,10 @@
+.git
+node_modules
+bin
+lib
+explanations
+test
+*.out
+temp_ticket_*
+.DS_Store
+bench/results

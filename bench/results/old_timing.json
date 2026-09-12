@@ -1,0 +1,50 @@
+[
+  {
+    "tests": 100,
+    "seconds": 0.587,
+    "verdict": "ACCEPTED",
+    "over_node_timeout": false
+  },
+  {
+    "tests": 100,
+    "seconds": 0.55,
+    "verdict": "ACCEPTED",
+    "over_node_timeout": false
+  },
+  {
+    "tests": 100,
+    "seconds": 0.555,
+    "verdict": "ACCEPTED",
+    "over_node_timeout": false
+  },
+  {
+    "tests": 100,
+    "seconds": 0.553,
+    "verdict": "ACCEPTED",
+    "over_node_timeout": false
+  },
+  {
+    "tests": 100,
+    "seconds": 0.551,
+    "verdict": "ACCEPTED",
+    "over_node_timeout": false
+  },
+  {
+    "tests": 10000,
+    "seconds": 8.959,
+    "verdict": "ACCEPTED",
+    "over_node_timeout": false
+  },
+  {
+    "tests": 10000,
+    "seconds": 8.969,
+    "verdict": "ACCEPTED",
+    "over_node_timeout": false
+  },
+  {
+    "tests": 10000,
+    "seconds": 9.006,
+    "verdict": "ACCEPTED",
+    "over_node_timeout": false
+  }
+]

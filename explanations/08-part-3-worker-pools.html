@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Part 3: Worker pools · Concurrent Code Evaluation Server</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="style.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script defer src="render.js"></script>
+</head>
+<body>
+<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Part 3 · Worker pools</span></div>
+    <span class="stage-tag">Part 3</span>
+    <h1 class="title">Two decoupled worker pools</h1>
+    <p class="dek">A large pool that mostly waits on the network for an LLM, and a small pool sized to the CPU that runs the tests. Why they're separate, how each thread loops, and what the isolation measurement does and doesn't show.</p>
+  </header>
+  <main>
+
+    <div class="recap"><span class="box-label">Uses</span>blocking queues and backpressure from <a href="02-ipc-and-signals.html#s4">page 2, section 4</a> · wall vs CPU time and the contention rule from <a href="02-ipc-and-signals.html#s7">page 2, section 7</a> · pool sizing from <a href="03-threads-and-locks.html#s7">page 3, section 7</a> · LLM oracle risks from <a href="05-stress-testing.html#s7">prerequisite 5, section 7</a> · queues and job states from <a href="07-part-2-state-and-queues.html#s1">Part 2</a>.</div>
+
+    <section id="s0">
+      <div class="spec-quote">
+        <span class="box-label">Architecture brief · Decoupled Worker Pools</span>
+        <blockquote>"Network-Bound AI Thread Pool: A large pool of threads dedicated solely to fetching the Brute-Force and Generator C++ code from the LLM. CPU-Bound Execution Thread Pool: A strictly hardware-limited pool (matching your CPU cores) that executes the code."</blockquote>
+      </div>
+      <p>"Network-bound" and "CPU-bound" are the I/O-bound and CPU-bound cases of the sizing rule on page 3, section 7. "Decoupled" means the two pools share no threads and meet only at the execution queue (Part 2), so a slow LLM can't occupy a thread that should be running tests.</p>
+    </section>
+
+    <section id="s1">
+      <h2>1. The AI pool: 32 threads</h2>
+      <p>Each thread runs <code>cc_ai_worker</code> in <code>src/ai.c</code>:</p>
+      <ol>
+        <li>block in <code>mq_receive</code> on <code>/ccs_ai_tasks</code>;</li>
+        <li>acquire the job and set it to <code>GENERATING</code>;</li>
+        <li>ask the LLM for an oracle and a generator (section 2), then write <code>oracle.cpp</code> and <code>gen.cpp</code> into the ticket directory;</li>
+        <li>on success, set the job back to <code>QUEUED</code>, set <code>CC_TASK_HAS_REFERENCE</code>, and send the task to <code>/ccs_exec_tasks</code> with a <strong>blocking</strong> send;</li>
+        <li>on failure, publish <code>LLM_ERROR</code> with the reason and delete the ticket directory.</li>
+      </ol>
+      <p>Thirty-two is a cap rather than a calculation. The sizing rule allows thousands of threads for a task that waits seconds and computes milliseconds, but every thread is a concurrent API call, and LLM APIs rate-limit. <code>CC_AI_THREADS</code> changes it.</p>
+    </section>
+
+    <section id="s2">
+      <h2>2. One LLM call, with retries</h2>
+      <p><code>gemini_once</code> builds a <code>generateContent</code> request with cJSON: the prompt from <a href="05-stress-testing.html#s7">prerequisite 5, section 7</a> and temperature 0.2. It POSTs the request with libcurl, sending the API key in an <code>x-goog-api-key</code> header, and joins the text parts of the first candidate. <code>extract_section</code> then cuts out the code between <code>[[ORACLE]]</code> and <code>[[GENERATOR]]</code>, dropping Markdown <code>```</code> fence lines. A reply is rejected unless both sections contain <code>main</code>.</p>
+      <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Setting</th><th>Value</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td>Model</td><td><code>gemini-2.5-flash</code> (<code>CC_GEMINI_MODEL</code>)</td><td>the original code named a model version that has since been retired; now configurable</td></tr>
+          <tr><td>Timeout</td><td>120 s per attempt</td><td>long generations are normal; unbounded waits aren't</td></tr>
+          <tr><td>Attempts</td><td>3</td><td>transient failures are common</td></tr>
+          <tr><td>Retry on</td><td>network errors, HTTP 429, HTTP 5xx</td><td>other errors (bad key, bad request) won't fix themselves</td></tr>
+          <tr><td>Backoff</td><td>1 s, then 2 s</td><td>exponential: \(1000 \times 2^{\text{attempt}-1}\) ms</td></tr>
+          <tr><td><code>CURLOPT_NOSIGNAL</code></td><td>1</td><td>otherwise libcurl may use signals for DNS timeouts, which is unsafe in a multi-threaded process</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <div class="worked">
+        <span class="box-label">Worked example · the worst case for one job</span>
+        <p>Three attempts that each time out: \(3 \times 120 + 1 + 2 = 363\) s holding one AI thread. With all 32 threads stuck that way, AI throughput drops to \(32 / 363 \approx 0.09\) jobs per second, yet execution throughput is untouched, because no execution thread is involved.</p>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">In the original · retries configured but never used</span>
+        <p><code>stress_api.js</code> queued each BullMQ job with <code>attempts: 5</code> and exponential backoff. The worker function caught every error and wrote it to the database as the result, so it never threw, and BullMQ never saw a failure to retry.</p>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">Be careful · the real LLM path hasn't been exercised</span>
+        <p>No Gemini API key was available, so every test and benchmark used the offline stub: <code>CC_LLM_STUB_DIR</code> copies a fixed <code>oracle.cpp</code> and <code>gen.cpp</code> after sleeping <code>CC_LLM_STUB_DELAY_MS</code>. The request building, response parsing and section extraction compile, but haven't run against the live API. Say "implemented and tested with a simulated LLM", and run one real request before claiming more.</p>
+      </div>
+    </section>
+
+    <section id="s3">
+      <h2>3. The execution pool: cores ÷ 2</h2>
+      <p>Each execution thread runs <code>cc_exec_worker</code> in <code>src/engine.c</code>: block in <code>mq_receive</code> on <code>/ccs_exec_tasks</code>, then run the whole job (<code>run_job</code>, <a href="09-part-4-fuzzing-engine.html">Part 4</a>), then block again. One thread, one job at a time.</p>
+      <p>The brief says "matching your CPU cores"; the code uses half. Each job keeps the oracle and the candidate running at the same time, so one execution thread keeps about two CPU-bound processes busy, and <code>CC_EXEC_THREADS</code> defaults to \(\max(1, \lfloor\text{cores}/2\rfloor)\).</p>
+      <div class="worked">
+        <span class="box-label">Worked example · when oversubscription turns into wrong verdicts</span>
+        <p>Time limits are judged on CPU time (page 2, section 7), but each test also has a wall-clock backstop of \(2 \times \text{TL} + 200\) ms, which is 2,200 ms at a 1,000 ms limit, for programs that sleep. A correct candidate needs 900 ms of CPU.</p>
+        <p><strong>2 threads on 4 cores</strong> (4 busy processes): about a full core each, about 900 ms wall. Passes.</p>
+        <p><strong>4 threads on 4 cores</strong> (8 busy processes): about \(4/8 = 0.5\) core each, so about \(900 / 0.5 = 1{,}800\) ms wall. Still under 2,200 ms, but only just.</p>
+        <p><strong>6 threads on 4 cores</strong> (12 busy processes): about \(4/12\) core each, so about 2,700 ms wall. The backstop kills it and reports <code>TIME_LIMIT</code> for a correct program.</p>
+        <p>These are estimates from the contention rule; only the 2-thread configuration was benchmarked.</p>
+      </div>
+      <div class="callout result">
+        <span class="box-label">Result · N simultaneous 10,000-test a+b jobs, 2 execution threads (clean run)</span>
+        <p><strong>1 job</strong> 4.44 s wall · <strong>2</strong> 4.66 s · <strong>4</strong> 9.28 s · <strong>8</strong> 18.40 s. All ACCEPTED. Each job's execution time stayed between 3,980 and 4,180 ms. With 8 jobs, completions came in pairs at 4.6, 9.2, 13.8 and 18.4 s. Overall throughput: 2,250 tests/s with one job, 4,290–4,349 tests/s with two or more.</p>
+      </div>
+      <p><strong>What this supports.</strong> Doubling the running jobs from 1 to 2 nearly doubled throughput (\(4{,}290 / 2{,}250 \approx 1.9\times\)) without slowing either job. Beyond two jobs, extra work waits in the queue instead of competing for CPU, so per-job execution time stays flat and latency grows in steps of one job duration. <strong>What it doesn't.</strong> Whether 3 or 4 threads would give more throughput on this machine; that wasn't measured.</p>
+    </section>
+
+    <section id="s4">
+      <h2>4. Does LLM latency leak into execution?</h2>
+      <p>The claim to test: a job that doesn't need the LLM runs just as fast while the AI pool is saturated with slow calls. <code>bench/bench.py --mode isolation</code> starts the server with the stub set to a 5,000 ms delay. It times three 2,000-test jobs with supplied oracles, submits 24 jobs that need the LLM (so 24 of the 32 AI threads sleep for 5 s), and immediately times three more supplied-oracle jobs.</p>
+      <div class="callout result">
+        <span class="box-label">Result · server-side time for a 2,000-test job (clean run)</span>
+        <p><strong>Baseline:</strong> 1,241 / 1,246 / 1,239 ms · <strong>during 24 in-flight LLM calls:</strong> 1,254 / 1,250 / 1,255 ms · <code>queued_ms</code> 0 in all six · the 24 LLM jobs all finished ACCEPTED, 21.3 s after submission.</p>
+      </div>
+      <p><strong>What this supports.</strong> While LLM calls were in flight, a supplied-oracle job's time changed by about 1% (medians 1,241 vs 1,254 ms, within run-to-run noise of a few milliseconds), and it never waited in a queue. Two design choices cause that: separate pools, and routing supplied-oracle jobs past the AI queue. <strong>What it doesn't.</strong> The LLM calls were sleeps, not real HTTPS traffic. And once those 24 jobs finish generating they enter the <em>same</em> execution queue: a supplied-oracle job submitted a few seconds later would wait behind them. Isolation covers LLM <em>latency</em>, not the CPU cost of the jobs that follow.</p>
+    </section>
+
+    <div class="recap"><span class="box-label">Carried forward</span>AI pool: 32 threads, mq_receive → GENERATING → LLM → files → QUEUED → blocking send, or LLM_ERROR · Gemini request, 120 s timeout, 3 attempts with 1 s/2 s backoff on network/429/5xx, CURLOPT_NOSIGNAL · original BullMQ retries never fired · LLM path tested only with a stub · execution pool = cores ÷ 2 because each job runs two CPU-bound processes; oversubscription can trip the 2×TL+200 ms wall backstop · concurrency result 1/2/4/8 jobs and ~1.9× throughput at 2 · isolation: +1% during 24 simulated calls, 0 ms queue wait, with its limits.</div>
+  </main>
+  <div class="pager">
+    <a href="07-part-2-state-and-queues.html"><span class="lbl">Back</span>← Part 2 · State and queues</a>
+    <a class="next" href="09-part-4-fuzzing-engine.html"><span class="lbl">Next</span>Part 4 · Fuzzing engine →</a>
+  </div>
+</div>
+</body>
+</html>
