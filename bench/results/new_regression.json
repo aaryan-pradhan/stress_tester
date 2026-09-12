@@ -1,0 +1,511 @@
+[
+  {
+    "name": "accepted",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "ok": true,
+    "seconds": 4.408,
+    "tests_run": 10000,
+    "message": "Passed all 10000 tests.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 493,
+      "exec_ms": 3912,
+      "distinct_inputs": 10000,
+      "max_candidate_cpu_ms": 0.413,
+      "max_oracle_cpu_ms": 0.363,
+      "mean_test_wall_us": 391.2858,
+      "mean_candidate_cpu_us": 131.2484,
+      "tests_per_sec": 2555.6766946308812,
+      "server_total_ms": 4407
+    }
+  },
+  {
+    "name": "wrong-answer-every-7th",
+    "expect": "WRONG_ANSWER",
+    "got": "WRONG_ANSWER",
+    "ok": true,
+    "seconds": 0.503,
+    "tests_run": 8,
+    "message": "Wrong answer on test 8: token 1 expected \"793370\", got \"793371\".",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 498,
+      "exec_ms": 3,
+      "distinct_inputs": 8,
+      "max_candidate_cpu_ms": 0.157,
+      "max_oracle_cpu_ms": 0.153,
+      "mean_test_wall_us": 433.75,
+      "mean_candidate_cpu_us": 138.875,
+      "tests_per_sec": 2305.4755043227665,
+      "server_total_ms": 502
+    }
+  },
+  {
+    "name": "bug-1-in-1000-inputs",
+    "expect": "WRONG_ANSWER",
+    "got": "WRONG_ANSWER",
+    "ok": true,
+    "seconds": 0.769,
+    "tests_run": 711,
+    "message": "Wrong answer on test 711: token 1 expected \"866517\", got \"866518\".",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 493,
+      "exec_ms": 273,
+      "distinct_inputs": 711,
+      "max_candidate_cpu_ms": 0.175,
+      "max_oracle_cpu_ms": 0.18,
+      "mean_test_wall_us": 384.0098452883263,
+      "mean_candidate_cpu_us": 133.62447257383965,
+      "tests_per_sec": 2604.099900743872,
+      "server_total_ms": 767
+    }
+  },
+  {
+    "name": "compile-error",
+    "expect": "COMPILE_ERROR",
+    "got": "COMPILE_ERROR",
+    "ok": true,
+    "seconds": 0.005,
+    "tests_run": 0,
+    "message": "The candidate failed to compile.",
+    "stats": {
+      "queued_ms": 0,
+      "server_total_ms": 4
+    }
+  },
+  {
+    "name": "trailing-space",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "ok": true,
+    "seconds": 0.893,
+    "tests_run": 1000,
+    "message": "Passed all 1000 tests.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 504,
+      "exec_ms": 386,
+      "distinct_inputs": 1000,
+      "max_candidate_cpu_ms": 0.166,
+      "max_oracle_cpu_ms": 0.178,
+      "mean_test_wall_us": 386.268,
+      "mean_candidate_cpu_us": 132.231,
+      "tests_per_sec": 2588.8761171000447,
+      "server_total_ms": 892
+    }
+  },
+  {
+    "name": "no-trailing-newline",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "ok": true,
+    "seconds": 0.877,
+    "tests_run": 1000,
+    "message": "Passed all 1000 tests.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 489,
+      "exec_ms": 386,
+      "distinct_inputs": 1000,
+      "max_candidate_cpu_ms": 0.168,
+      "max_oracle_cpu_ms": 0.182,
+      "mean_test_wall_us": 386.951,
+      "mean_candidate_cpu_us": 133.109,
+      "tests_per_sec": 2584.306540104561,
+      "server_total_ms": 877
+    }
+  },
+  {
+    "name": "float-within-tolerance",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "ok": true,
+    "seconds": 0.891,
+    "tests_run": 1000,
+    "message": "Passed all 1000 tests.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 496,
+      "exec_ms": 393,
+      "distinct_inputs": 999,
+      "max_candidate_cpu_ms": 0.18,
+      "max_oracle_cpu_ms": 0.183,
+      "mean_test_wall_us": 393.691,
+      "mean_candidate_cpu_us": 140.898,
+      "tests_per_sec": 2540.063145969809,
+      "server_total_ms": 891
+    }
+  },
+  {
+    "name": "float-exact-mode",
+    "expect": "WRONG_ANSWER",
+    "got": "WRONG_ANSWER",
+    "ok": true,
+    "seconds": 0.501,
+    "tests_run": 1,
+    "message": "Wrong answer on test 1: token 1 expected \"0.432399513\", got \"0.4323995\".",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 499,
+      "exec_ms": 0,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 0.131,
+      "max_oracle_cpu_ms": 0.138,
+      "mean_test_wall_us": 629,
+      "mean_candidate_cpu_us": 131,
+      "tests_per_sec": 1589.825119236884,
+      "server_total_ms": 500
+    }
+  },
+  {
+    "name": "infinite-loop",
+    "expect": "TIME_LIMIT",
+    "got": "TIME_LIMIT",
+    "ok": true,
+    "seconds": 1.549,
+    "tests_run": 1,
+    "message": "Candidate used 1050 ms CPU time (limit 1000 ms) on test 1.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 497,
+      "exec_ms": 1050,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 1050.259,
+      "max_oracle_cpu_ms": 0.146,
+      "mean_test_wall_us": 1050613,
+      "mean_candidate_cpu_us": 1050259,
+      "tests_per_sec": 0.951825267724652,
+      "server_total_ms": 1549
+    }
+  },
+  {
+    "name": "sleeps-forever",
+    "expect": "TIME_LIMIT",
+    "got": "TIME_LIMIT",
+    "ok": true,
+    "seconds": 2.704,
+    "tests_run": 1,
+    "message": "Candidate killed after 2207 ms wall time (CPU limit 1000 ms) on test 1.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 492,
+      "exec_ms": 2207,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 0.482,
+      "max_oracle_cpu_ms": 0.133,
+      "mean_test_wall_us": 2207595,
+      "mean_candidate_cpu_us": 482,
+      "tests_per_sec": 0.4529816383892879,
+      "server_total_ms": 2702
+    }
+  },
+  {
+    "name": "out-of-bounds-read",
+    "expect": "RUNTIME_ERROR",
+    "got": "RUNTIME_ERROR",
+    "ok": true,
+    "seconds": 0.531,
+    "tests_run": 1,
+    "message": "Candidate killed by signal 11: SIGSEGV (segmentation fault) on test 1.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 527,
+      "exec_ms": 0,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 0.157,
+      "max_oracle_cpu_ms": 0.153,
+      "mean_test_wall_us": 488,
+      "mean_candidate_cpu_us": 157,
+      "tests_per_sec": 2049.1803278688526,
+      "server_total_ms": 530
+    }
+  },
+  {
+    "name": "uncaught-exception",
+    "expect": "RUNTIME_ERROR",
+    "got": "RUNTIME_ERROR",
+    "ok": true,
+    "seconds": 0.494,
+    "tests_run": 1,
+    "message": "Candidate killed by signal 6: SIGABRT (abort, failed assert or uncaught exception) on test 1.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 492,
+      "exec_ms": 0,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 0.164,
+      "max_oracle_cpu_ms": 0.124,
+      "mean_test_wall_us": 463,
+      "mean_candidate_cpu_us": 164,
+      "tests_per_sec": 2159.827213822894,
+      "server_total_ms": 493
+    }
+  },
+  {
+    "name": "correct-output-exit-code-1",
+    "expect": "RUNTIME_ERROR",
+    "got": "RUNTIME_ERROR",
+    "ok": true,
+    "seconds": 0.499,
+    "tests_run": 1,
+    "message": "Candidate exited with code 1 on test 1.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 497,
+      "exec_ms": 0,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 0.15,
+      "max_oracle_cpu_ms": 0.163,
+      "mean_test_wall_us": 492,
+      "mean_candidate_cpu_us": 150,
+      "tests_per_sec": 2032.520325203252,
+      "server_total_ms": 498
+    }
+  },
+  {
+    "name": "memory-bomb",
+    "expect": "MEMORY_LIMIT",
+    "got": "MEMORY_LIMIT",
+    "ok": true,
+    "seconds": 0.504,
+    "tests_run": 1,
+    "message": "Candidate threw std::bad_alloc (address-space limit reached) on test 1.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 502,
+      "exec_ms": 0,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 0.175,
+      "max_oracle_cpu_ms": 0.139,
+      "mean_test_wall_us": 542,
+      "mean_candidate_cpu_us": 175,
+      "tests_per_sec": 1845.018450184502,
+      "server_total_ms": 503
+    }
+  },
+  {
+    "name": "output-flood",
+    "expect": "OUTPUT_LIMIT",
+    "got": "OUTPUT_LIMIT",
+    "ok": true,
+    "seconds": 0.544,
+    "tests_run": 1,
+    "message": "Candidate exceeded the output limit (SIGXFSZ) on test 1.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 497,
+      "exec_ms": 41,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 26.775,
+      "max_oracle_cpu_ms": 0.145,
+      "mean_test_wall_us": 41972,
+      "mean_candidate_cpu_us": 26775,
+      "tests_per_sec": 23.82540741446679,
+      "server_total_ms": 543
+    }
+  },
+  {
+    "name": "oracle-too-slow",
+    "expect": "REFERENCE_ERROR",
+    "got": "REFERENCE_ERROR",
+    "ok": true,
+    "seconds": 2.712,
+    "tests_run": 1,
+    "message": "Oracle (reference solution) killed after 2208 ms wall time (CPU limit 1000 ms) on test 1, so the candidate can't be judged.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 499,
+      "exec_ms": 2208,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 0.136,
+      "max_oracle_cpu_ms": 0.526,
+      "mean_test_wall_us": 2208454,
+      "mean_candidate_cpu_us": 136,
+      "tests_per_sec": 0.45280544670615736,
+      "server_total_ms": 2710
+    }
+  },
+  {
+    "name": "generator-crash",
+    "expect": "REFERENCE_ERROR",
+    "got": "REFERENCE_ERROR",
+    "ok": true,
+    "seconds": 0.293,
+    "tests_run": 1,
+    "message": "Generator killed by signal 6: SIGABRT (abort, failed assert or uncaught exception) on test 1.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 289,
+      "exec_ms": 0,
+      "distinct_inputs": 0,
+      "max_candidate_cpu_ms": 0,
+      "max_oracle_cpu_ms": 0,
+      "mean_test_wall_us": 158,
+      "mean_candidate_cpu_us": 0,
+      "tests_per_sec": 6329.113924050633,
+      "server_total_ms": 291
+    }
+  },
+  {
+    "name": "oracle-compile-error",
+    "expect": "REFERENCE_ERROR",
+    "got": "REFERENCE_ERROR",
+    "ok": true,
+    "seconds": 0.121,
+    "tests_run": 0,
+    "message": "The oracle failed to compile.",
+    "stats": {
+      "queued_ms": 0,
+      "server_total_ms": 121
+    }
+  },
+  {
+    "name": "input-100000-values",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "ok": true,
+    "seconds": 1.461,
+    "tests_run": 50,
+    "message": "Passed all 50 tests.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 461,
+      "exec_ms": 996,
+      "distinct_inputs": 50,
+      "max_candidate_cpu_ms": 14.777,
+      "max_oracle_cpu_ms": 14.73,
+      "mean_test_wall_us": 19937.22,
+      "mean_candidate_cpu_us": 14586.8,
+      "tests_per_sec": 50.157444217398414,
+      "server_total_ms": 1460
+    }
+  },
+  {
+    "name": "output-200000-lines",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "ok": true,
+    "seconds": 0.571,
+    "tests_run": 50,
+    "message": "Passed all 50 tests.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 159,
+      "exec_ms": 410,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 5.63,
+      "max_oracle_cpu_ms": 5.672,
+      "mean_test_wall_us": 8209.98,
+      "mean_candidate_cpu_us": 5337.32,
+      "tests_per_sec": 121.80297637753075,
+      "server_total_ms": 570
+    }
+  },
+  {
+    "name": "70kb-output-wrong-last-line",
+    "expect": "WRONG_ANSWER",
+    "got": "WRONG_ANSWER",
+    "ok": true,
+    "seconds": 0.163,
+    "tests_run": 1,
+    "message": "Wrong answer on test 1: token 13500 expected \"13500\", got \"99999\".",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 160,
+      "exec_ms": 0,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 0.46,
+      "max_oracle_cpu_ms": 0.438,
+      "mean_test_wall_us": 984,
+      "mean_candidate_cpu_us": 460,
+      "tests_per_sec": 1016.260162601626,
+      "server_total_ms": 162
+    }
+  },
+  {
+    "name": "stderr-debug-noise",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "ok": true,
+    "seconds": 2.383,
+    "tests_run": 1000,
+    "message": "Passed all 1000 tests.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 498,
+      "exec_ms": 1882,
+      "distinct_inputs": 1000,
+      "max_candidate_cpu_ms": 1.701,
+      "max_oracle_cpu_ms": 0.143,
+      "mean_test_wall_us": 1882.744,
+      "mean_candidate_cpu_us": 1620.175,
+      "tests_per_sec": 531.1396557365207,
+      "server_total_ms": 2382
+    }
+  },
+  {
+    "name": "reads-until-eof",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "ok": true,
+    "seconds": 1.24,
+    "tests_run": 2000,
+    "message": "Passed all 2000 tests.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 467,
+      "exec_ms": 771,
+      "distinct_inputs": 2000,
+      "max_candidate_cpu_ms": 0.186,
+      "max_oracle_cpu_ms": 0.18,
+      "mean_test_wall_us": 385.8065,
+      "mean_candidate_cpu_us": 132.692,
+      "tests_per_sec": 2591.972919066942,
+      "server_total_ms": 1240
+    }
+  },
+  {
+    "name": "global-state-fresh-per-test",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "ok": true,
+    "seconds": 1.246,
+    "tests_run": 2000,
+    "message": "Passed all 2000 tests.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 462,
+      "exec_ms": 782,
+      "distinct_inputs": 2000,
+      "max_candidate_cpu_ms": 0.176,
+      "max_oracle_cpu_ms": 0.178,
+      "mean_test_wall_us": 391.166,
+      "mean_candidate_cpu_us": 129.7395,
+      "tests_per_sec": 2556.4594059810925,
+      "server_total_ms": 1245
+    }
+  },
+  {
+    "name": "time-seeded-generator",
+    "expect": "ACCEPTED",
+    "got": "ACCEPTED",
+    "ok": true,
+    "seconds": 0.933,
+    "tests_run": 2000,
+    "message": "Passed all 2000 tests.",
+    "stats": {
+      "queued_ms": 0,
+      "compile_ms": 264,
+      "exec_ms": 667,
+      "distinct_inputs": 1,
+      "max_candidate_cpu_ms": 0.177,
+      "max_oracle_cpu_ms": 0.203,
+      "mean_test_wall_us": 333.6055,
+      "mean_candidate_cpu_us": 134.948,
+      "tests_per_sec": 2997.5524983850687,
+      "server_total_ms": 932
+    }
+  }
+]

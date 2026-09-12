@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Part 1: Network and ingestion · Concurrent Code Evaluation Server</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="style.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script defer src="render.js"></script>
+</head>
+<body>
+<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Part 1 · Network and ingestion</span></div>
+    <span class="stage-tag">Part 1</span>
+    <h1 class="title">Network and ingestion</h1>
+    <p class="dek">What happens between a browser pressing Submit and a job sitting in a queue: the master TCP thread, the ticket ID, and the client waiter thread that holds the connection until the verdict exists.</p>
+  </header>
+  <main>
+
+    <div class="recap"><span class="box-label">Uses</span>descriptors and close-on-exec from <a href="01-processes-and-files.html#s6">page 1, section 6</a> · POSIX queues and non-blocking sends from <a href="02-ipc-and-signals.html#s4">page 2, section 4</a> · threads, stack size and condition variables from <a href="03-threads-and-locks.html#s1">page 3, sections 1 and 5</a> · blocking vs polling from <a href="03-threads-and-locks.html#s8">page 3, section 8</a> · sockets, receive timeouts and HTTP from <a href="04-network-and-event-loops.html#s2">page 4, sections 2–4</a>.</div>
+
+    <section id="s0">
+      <div class="spec-quote">
+        <span class="box-label">Architecture brief · Network &amp; Ingestion Layer</span>
+        <blockquote>"Master Network TCP Thread: Accepts incoming connections and reads the payload. Ticket ID Generator: Assigns a unique passport (e.g., UUID) to the request. Client Waiter Threads: Holds the open socket and sleeps (via pthread_cond_wait) until the final verdict is ready."</blockquote>
+      </div>
+      <p>Mapped onto the prerequisites: the "master network TCP thread" is the blocking accept-and-read loop from page 4, section 3. The "passport" is a random UUID (section 2 below). "Holds the open socket and sleeps via <code>pthread_cond_wait</code>" is the condition-variable loop from page 3, section 5, with an HTTP request held open as the subscription from page 4, section 4.</p>
+      <div class="figure">
+        <svg viewBox="0 0 640 230" width="640" height="230" role="img" aria-label="Request lifecycle from client through master thread to queue and waiter">
+          <rect x="10" y="20" width="100" height="44" rx="6" fill="var(--paper)" stroke="var(--ink-soft)"/>
+          <text x="60" y="47" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--ink)" text-anchor="middle">client</text>
+          <rect x="160" y="20" width="130" height="44" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/>
+          <text x="225" y="40" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--accent)" text-anchor="middle">master thread</text>
+          <text x="225" y="55" font-family="IBM Plex Mono, monospace" font-size="10" fill="var(--ink-soft)" text-anchor="middle">accept, read, validate</text>
+          <rect x="340" y="20" width="130" height="44" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/>
+          <text x="405" y="40" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--accent)" text-anchor="middle">job table</text>
+          <text x="405" y="55" font-family="IBM Plex Mono, monospace" font-size="10" fill="var(--ink-soft)" text-anchor="middle">insert QUEUED</text>
+          <rect x="510" y="20" width="120" height="44" rx="6" fill="var(--spec-soft)" stroke="var(--spec)"/>
+          <text x="570" y="40" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--spec)" text-anchor="middle">POSIX mq</text>
+          <text x="570" y="55" font-family="IBM Plex Mono, monospace" font-size="10" fill="var(--ink-soft)" text-anchor="middle">AI or exec</text>
+          <line x1="110" y1="42" x2="160" y2="42" stroke="var(--ink-soft)" stroke-width="1.5"/>
+          <line x1="290" y1="42" x2="340" y2="42" stroke="var(--ink-soft)" stroke-width="1.5"/>
+          <line x1="470" y1="42" x2="510" y2="42" stroke="var(--ink-soft)" stroke-width="1.5"/>
+          <rect x="160" y="140" width="130" height="44" rx="6" fill="var(--good-soft)" stroke="var(--good)"/>
+          <text x="225" y="160" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--good)" text-anchor="middle">waiter thread</text>
+          <text x="225" y="175" font-family="IBM Plex Mono, monospace" font-size="10" fill="var(--ink-soft)" text-anchor="middle">cond_wait on ticket</text>
+          <line x1="225" y1="64" x2="225" y2="140" stroke="var(--ink-soft)" stroke-width="1.5" stroke-dasharray="4 3"/>
+          <text x="233" y="105" font-family="IBM Plex Mono, monospace" font-size="10" fill="var(--ink-soft)">hands off socket</text>
+          <rect x="340" y="140" width="190" height="44" rx="6" fill="var(--warn-soft)" stroke="var(--warn)"/>
+          <text x="435" y="160" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--warn)" text-anchor="middle">verdict publisher</text>
+          <text x="435" y="175" font-family="IBM Plex Mono, monospace" font-size="10" fill="var(--ink-soft)" text-anchor="middle">cond_broadcast (Part 5)</text>
+          <line x1="340" y1="162" x2="290" y2="162" stroke="var(--warn)" stroke-width="1.5"/>
+          <line x1="160" y1="162" x2="60" y2="162" stroke="var(--good)" stroke-width="1.5"/>
+          <line x1="60" y1="162" x2="60" y2="64" stroke="var(--good)" stroke-width="1.5"/>
+          <text x="68" y="120" font-family="IBM Plex Mono, monospace" font-size="10" fill="var(--good)">verdict JSON</text>
+        </svg>
+        <figcaption>The master thread never waits for a verdict; a separate waiter thread does.</figcaption>
+      </div>
+    </section>
+
+    <section id="s1">
+      <h2>1. The master TCP thread</h2>
+      <p>After start-up, <code>main()</code> in <code>src/server.c</code> becomes the master thread and loops forever:</p>
+      <ol>
+        <li><code>accept4(..., SOCK_CLOEXEC)</code> the next connection, so the socket can never leak into a spawned program;</li>
+        <li>set <code>SO_RCVTIMEO</code> = 5 s and <code>SO_SNDTIMEO</code> = 10 s;</li>
+        <li>if at least 30 s have passed since the last pass, evict finished jobs older than <code>CC_JOB_TTL_S</code> (Part 2);</li>
+        <li>read one request (<code>cc_http_read</code>): up to 16 KiB of headers and a 2 MiB body;</li>
+        <li>route it, then close the socket, <em>unless</em> a waiter thread took it over.</li>
+      </ol>
+      <div class="tbl-wrap">
+      <table>
+        <caption>Routes</caption>
+        <thead><tr><th>Request</th><th>Handler</th><th>Blocks the master?</th></tr></thead>
+        <tbody>
+          <tr><td><code>POST /api/submit</code></td><td><code>handle_submit</code></td><td>no: the socket goes to a waiter</td></tr>
+          <tr><td><code>GET /api/tickets/&lt;id&gt;</code></td><td><code>handle_ticket</code>: snapshot, or a waiter with <code>?wait=1</code></td><td>no</td></tr>
+          <tr><td><code>GET /healthz</code></td><td><code>handle_health</code>: job count, waiters, queue depths</td><td>no</td></tr>
+          <tr><td><code>GET /</code></td><td>serves <code>public/index.html</code>, loaded into memory at start-up</td><td>no</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </section>
+
+    <section id="s2">
+      <h2>2. Validating a submission</h2>
+      <p><code>handle_submit</code> parses the body with cJSON and rejects it with <code>400</code> unless every rule holds:</p>
+      <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Field</th><th>Rule</th><th>Default</th></tr></thead>
+        <tbody>
+          <tr><td><code>candidate_code</code> (alias <code>user_code</code>)</td><td>required, non-empty</td><td>—</td></tr>
+          <tr><td><code>oracle_code</code> + <code>generator_code</code></td><td>both or neither</td><td>neither: the LLM writes them</td></tr>
+          <tr><td><code>problem_statement</code></td><td>required when the LLM must write the oracle</td><td>—</td></tr>
+          <tr><td><code>tests</code></td><td>1–100,000</td><td>10,000</td></tr>
+          <tr><td><code>time_limit_ms</code></td><td>50–10,000 (CPU time per test)</td><td>1,000</td></tr>
+          <tr><td><code>memory_limit_mb</code></td><td>16–4,096</td><td>256</td></tr>
+          <tr><td><code>float_tolerance</code></td><td>0–1</td><td>0 (exact tokens)</td></tr>
+          <tr><td><code>seed</code></td><td>string or number</td><td>64 random bits</td></tr>
+          <tr><td><code>wait</code>, <code>wait_timeout_ms</code></td><td>boolean; 1–3,600,000</td><td>true; 600,000</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p>Validation failures cost nothing downstream: no ticket, no files, no queue message.</p>
+    </section>
+
+    <section id="s3">
+      <h2>3. The ticket ID: a random UUID</h2>
+      <p>A <em class="term">UUID version 4</em> is 128 bits written as 36 characters (<code>xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx</code>). Six bits are fixed, the version nibble <code>4</code> and two variant bits, which leaves 122 random bits. <code>cc_uuid4</code> in <code>src/common.c</code> takes 16 bytes from the kernel's <code>getrandom</code> and sets those six bits.</p>
+      <p>Random instead of sequential IDs: they need no shared counter, they don't reveal how many jobs exist, a ticket can't be guessed to read someone else's result, and they're safe to use as a directory name once checked by <code>cc_valid_ticket</code>. The price is a tiny chance of collision, estimated with the <em class="term">birthday bound</em>:</p>
+      <div class="eq">
+        \[ P(\text{any collision among } n \text{ IDs}) \approx \frac{n^2}{2 \cdot 2^{122}} = \frac{n^2}{2^{123}} \]
+        <p class="note">Valid while the result is small. \(2^{122}\) is the number of equally likely IDs, and \(n^2/2\) approximates the number of pairs.</p>
+      </div>
+      <div class="worked">
+        <span class="box-label">Worked example · a billion tickets</span>
+        <p>\(n = 10^9\): \(n^2 = 10^{18}\) and \(2^{123} \approx 1.063 \times 10^{37}\), so \(P \approx 10^{18} / 1.063 \times 10^{37} \approx 9.4 \times 10^{-20}\). The server doesn't check for duplicates. At that probability, an explicit check would cost more than the failure it prevents.</p>
+      </div>
+    </section>
+
+    <section id="s4">
+      <h2>4. From validated request to queued job</h2>
+      <ol>
+        <li><strong>Timestamp:</strong> <code>submitted_us</code> = <code>CLOCK_MONOTONIC</code> now, carried in the task so the engine can report <code>queued_ms</code> and <code>server_total_ms</code>.</li>
+        <li><strong>Write sources:</strong> create <code>/tmp/ccserver/&lt;ticket&gt;/</code> with <code>candidate.cpp</code>, and <code>problem.txt</code> or <code>oracle.cpp</code> + <code>gen.cpp</code>.</li>
+        <li><strong>Insert</strong> a <code>QUEUED</code> entry into the job state table. <code>503</code> if the table already holds <code>CC_MAX_JOBS</code> jobs.</li>
+        <li><strong>Choose a queue:</strong> the AI generation queue if the LLM must write the oracle and generator, otherwise the execution queue directly.</li>
+        <li><strong>Send without blocking:</strong> <code>mq_timedsend</code> with a deadline of "now". If the queue is full the job is published immediately as <code>INTERNAL_ERROR</code>, its directory is deleted, and the client gets <code>503</code>.</li>
+        <li><strong>Reply or hand off:</strong> with <code>wait: false</code>, reply <code>202 {"ticket": ...}</code>. Otherwise start a waiter thread and give it the socket.</li>
+      </ol>
+      <div class="callout impl">
+        <span class="box-label">In the code · why supplied references skip the AI queue</span>
+        <p>If every job went through the AI pool, a job whose user supplied the oracle would still wait behind 32 slow LLM calls. Routing it straight to the execution queue means LLM network latency can only delay jobs that actually need the LLM. <a href="08-part-3-worker-pools.html#s4">Part 3</a> measures this.</p>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">In the code · a known trade-off: disk writes on the master thread</span>
+        <p>Step 2 does blocking file I/O on the master thread. On the container's file system that's a few small writes, but on a slow disk every accept behind it waits. Handing file writes to a worker would remove that, at the cost of a more complex ingestion path.</p>
+      </div>
+    </section>
+
+    <section id="s5">
+      <h2>5. Client waiter threads</h2>
+      <p><code>start_waiter</code> increments an atomic counter and refuses (<code>503</code>) past <code>CC_MAX_WAITERS</code> = 1,024. It then creates a detached thread with a 256 KiB stack. The thread, <code>client_waiter</code>, does four things:</p>
+<pre class="code"><code>if (cc_jt_wait(job, timeout_ms, &amp;result))   /* sleeps in pthread_cond_timedwait */
+    cc_http_json(fd, 200, result);            /* the full verdict document */
+else
+    cc_http_json(fd, 504, "... WAIT_TIMEOUT ...");
+free(result); close(fd); cc_jt_release(job); atomic_fetch_sub(&amp;S.waiters, 1);</code></pre>
+      <p>While it waits the thread uses no CPU. It wakes when the verdict publisher broadcasts on that ticket's condition variable, or when the deadline passes. The waiter holds a reference to its job, so eviction can't free the job underneath it (page 3, section 6).</p>
+      <div class="worked">
+        <span class="box-label">Worked example · the memory bill for waiting clients</span>
+        <p>At the cap of 1,024 waiters, stacks reserve \(1{,}024 \times 256\ \text{KiB} = 262{,}144\ \text{KiB} = 256\ \text{MiB}\) of <em>virtual</em> address space. Physical memory is far lower, because a sleeping thread touches only a few stack pages. <a href="11-results-and-takeaways.html#s4">The results page</a> reports the server's measured thread count and resident memory with 500 waiters.</p>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">Be careful · what one-thread-per-waiter costs</span>
+        <p>This design is simple and needs no polling, but it doesn't scale to tens of thousands of waiting clients, and a client that disconnects isn't noticed: its thread sleeps until the verdict or the deadline, then fails to write. At larger scale you'd keep waiting sockets in an epoll set and have the publisher push the verdict to a single notifier thread, for example through an <code>eventfd</code>. Saying "we'd switch to an event-driven notifier beyond roughly a thousand concurrent waiters" is accurate. Saying "the waiter design scales without limit" isn't.</p>
+      </div>
+    </section>
+
+    <div class="recap"><span class="box-label">Carried forward</span>master thread loop (accept4, timeouts, eviction check, read, route) · request validation rules and defaults · UUIDv4: 122 random bits, birthday bound \(n^2/2^{123}\) · submit path: timestamp, write sources, insert QUEUED, choose AI vs execution queue, non-blocking send with 503 on full, 202 or hand-off · waiter thread: atomic cap 1,024, 256 KiB stack, cond-wait with deadline, release reference · trade-offs: disk I/O on the master, a thread per waiter.</div>
+  </main>
+  <div class="pager">
+    <a href="05-stress-testing.html"><span class="lbl">Back</span>← 5 · Stress testing</a>
+    <a class="next" href="07-part-2-state-and-queues.html"><span class="lbl">Next</span>Part 2 · State and queues →</a>
+  </div>
+</div>
+</body>
+</html>

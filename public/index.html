@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Concurrent Code Evaluation Server</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --ink:#c9d1d9; --soft:#8b949e; --blue:#58a6ff; --green:#3fb950; --red:#ff7b72; --amber:#e3b341; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px 16px; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .wrap { max-width:920px; margin:0 auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:24px; }
+  h1 { margin:0 0 4px; color:var(--blue); font-size:24px; }
+  .sub { margin:0 0 20px; color:var(--soft); }
+  label { display:block; margin:16px 0 6px; font-weight:600; color:var(--soft); }
+  textarea, input { width:100%; background:#010409; color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:10px; font:13px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+  textarea { resize:vertical; }
+  .row { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:12px; }
+  details { margin-top:16px; border:1px solid var(--line); border-radius:6px; padding:8px 12px; }
+  summary { cursor:pointer; color:var(--soft); }
+  button { width:100%; margin-top:20px; padding:12px; border:0; border-radius:6px; background:#238636; color:#fff; font-size:16px; font-weight:600; cursor:pointer; }
+  button:disabled { background:var(--line); cursor:not-allowed; }
+  #status { margin-top:20px; font-weight:600; }
+  .spin::after { content:""; display:inline-block; width:10px; height:10px; margin-left:8px; border:2px solid var(--amber); border-right-color:transparent; border-radius:50%; animation:r .8s linear infinite; }
+  @keyframes r { to { transform:rotate(360deg); } }
+  .badge { display:inline-block; padding:2px 10px; border-radius:12px; font-family:ui-monospace, Menlo, monospace; }
+  .ok { background:rgba(63,185,80,.15); color:var(--green); }
+  .bad { background:rgba(255,123,114,.15); color:var(--red); }
+  .warn { background:rgba(227,179,65,.15); color:var(--amber); }
+  pre { background:#010409; border:1px solid var(--line); border-radius:6px; padding:10px; overflow-x:auto; max-height:260px; white-space:pre-wrap; word-break:break-word; font-size:13px; }
+  table { width:100%; border-collapse:collapse; margin-top:12px; font-size:14px; }
+  td { padding:4px 8px; border-bottom:1px solid var(--line); }
+  td:last-child { text-align:right; font-family:ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Concurrent Code Evaluation Server</h1>
+  <p class="sub">Stress-tests a C++ solution against a brute-force oracle on thousands of generated inputs. Leave the oracle and generator empty to have the LLM write them from the problem statement.</p>
+
+  <label for="problem">Problem statement</label>
+  <textarea id="problem" rows="4" placeholder="Paste the full problem statement, including constraints."></textarea>
+
+  <label for="candidate">Your C++ solution</label>
+  <textarea id="candidate" rows="12" placeholder="#include &lt;iostream&gt;&#10;int main() { ... }"></textarea>
+
+  <details>
+    <summary>Supply your own oracle and generator (skips the LLM)</summary>
+    <label for="oracle">Oracle (brute force)</label>
+    <textarea id="oracle" rows="8"></textarea>
+    <label for="generator">Generator (reads a seed from stdin, prints one test)</label>
+    <textarea id="generator" rows="8"></textarea>
+  </details>
+
+  <div class="row">
+    <div><label for="tests">Tests</label><input id="tests" type="number" min="1" max="100000" value="10000"></div>
+    <div><label for="tl">Time limit per test (ms)</label><input id="tl" type="number" min="50" max="10000" value="1000"></div>
+    <div><label for="tol">Float tolerance (0 = exact)</label><input id="tol" type="number" min="0" max="1" step="any" value="0"></div>
+  </div>
+
+  <button id="go">Submit</button>
+  <div id="status"></div>
+  <div id="result"></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const GOOD = new Set(["ACCEPTED"]);
+const REFERENCE = new Set(["REFERENCE_ERROR", "LLM_ERROR", "INTERNAL_ERROR", "WAIT_TIMEOUT"]);
+
+function block(title, text) {
+  if (!text) return "";
+  const pre = document.createElement("pre");
+  pre.textContent = text;
+  return `<label>${title}</label>${pre.outerHTML}`;
+}
+
+function render(doc) {
+  const cls = GOOD.has(doc.status) ? "ok" : REFERENCE.has(doc.status) ? "warn" : "bad";
+  const msg = document.createElement("p");
+  msg.textContent = doc.message || doc.error || "";
+  const s = doc.stats || {};
+  const rows = [
+    ["Tests run", doc.tests_run !== undefined ? `${doc.tests_run} / ${doc.tests_total}` : null],
+    ["Distinct inputs", s.distinct_inputs],
+    ["Compile time (ms)", s.compile_ms],
+    ["Execution time (ms)", s.exec_ms],
+    ["Tests per second", s.tests_per_sec !== undefined ? Math.round(s.tests_per_sec) : null],
+    ["Slowest candidate test (CPU ms)", s.max_candidate_cpu_ms],
+    ["Seed", doc.seed],
+  ].filter(([, v]) => v !== undefined && v !== null);
+  $("result").innerHTML =
+    `<p><span class="badge ${cls}">${doc.status || "ERROR"}</span></p>${msg.outerHTML}` +
+    (rows.length ? `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>` : "") +
+    block("Failing input", doc.input) + block("Expected (oracle)", doc.expected) +
+    block("Your output", doc.output) + block("Compiler output", doc.compile_log);
+}
+
+$("go").addEventListener("click", async () => {
+  const body = {
+    problem_statement: $("problem").value,
+    candidate_code: $("candidate").value,
+    tests: Number($("tests").value),
+    time_limit_ms: Number($("tl").value),
+    float_tolerance: Number($("tol").value),
+  };
+  if ($("oracle").value.trim() || $("generator").value.trim()) {
+    body.oracle_code = $("oracle").value;
+    body.generator_code = $("generator").value;
+  }
+  $("go").disabled = true;
+  $("result").innerHTML = "";
+  $("status").className = "spin";
+  // One request. The server's client-waiter thread holds it open until the verdict is published.
+  $("status").textContent = "Waiting for the verdict";
+  try {
+    const res = await fetch("/api/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    render(await res.json());
+    $("status").textContent = "";
+  } catch (err) {
+    $("status").textContent = "Network error: is the server running?";
+  } finally {
+    $("status").className = "";
+    $("go").disabled = false;
+  }
+});
+</script>
+</body>
+</html>

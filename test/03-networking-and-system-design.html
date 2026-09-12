@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Networking and System Design · Interview Prep</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="qa.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script defer src="render.js"></script>
+</head>
+<body>
+<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><a href="index.html">Interview prep</a><span class="sep">/</span><span class="here">3 · Networking and system design</span></div>
+    <span class="stage-tag">12 questions</span>
+    <h1 class="title">Networking and system design</h1>
+    <p class="dek">Socket-level questions that follow "C TCP server" and "epoll" on a CV, then the design questions a backend interviewer builds on this project: judging code at scale, delivering results, and surviving overload.</p>
+  </header>
+  <main>
+
+    <nav class="qindex" aria-label="Questions on this page">
+      <h2>Questions</h2>
+      <div class="group">Sockets and I/O models</div>
+      <ul>
+        <li><a href="#n1"><span class="qn">N1</span>From connect to accept</a></li>
+        <li><a href="#n2"><span class="qn">N2</span>Threads vs epoll for many clients</a></li>
+        <li><a href="#n3"><span class="qn">N3</span>Level- vs edge-triggered</a></li>
+        <li><a href="#n4"><span class="qn">N4</span>TCP is a byte stream</a></li>
+        <li><a href="#n5"><span class="qn">N5</span>Slow and malicious clients</a></li>
+        <li><a href="#n6"><span class="qn">N6</span>Writing to a closed connection</a></li>
+      </ul>
+      <div class="group">System design</div>
+      <ul>
+        <li><a href="#n7"><span class="qn">N7</span>Design an online judge</a></li>
+        <li><a href="#n8"><span class="qn">N8</span>Polling, long polling, SSE, WebSockets</a></li>
+        <li><a href="#n9"><span class="qn">N9</span>Backpressure and load shedding</a></li>
+        <li><a href="#n10"><span class="qn">N10</span>Retries and idempotency</a></li>
+        <li><a href="#n11"><span class="qn">N11</span>Scaling this server out</a></li>
+        <li><a href="#n12"><span class="qn">N12</span>What would you monitor?</a></li>
+      </ul>
+    </nav>
+
+    <section class="qa-section">
+      <h2>Sockets and I/O models</h2>
+
+      <article class="qa" id="n1">
+        <div class="qa-id">N1</div>
+        <h3 class="q">What happens between a client calling connect and your server's accept returning?</h3>
+        <p class="tests"><span class="box-label">Tests</span>The TCP handshake and the listen backlog.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>The client sends SYN, the server's kernel replies SYN-ACK, the client sends ACK, and the connection is established entirely inside the kernel: the application isn't involved. The kernel then puts the connection on the listening socket's accept queue. <code>accept</code> just takes the next established connection off that queue and gives it a new file descriptor.</p>
+          <p>The <code>backlog</code> argument to <code>listen</code> caps that queue, and the kernel also caps it at <code>net.core.somaxconn</code>. If the application accepts too slowly and the queue fills, new handshakes aren't completed and clients see delays or retransmits. That's why a single accept thread must never block on slow work.</p>
+          <p>My server listens with a backlog of 512 and <code>SO_REUSEADDR</code>, so a restarted server can bind immediately while old connections are still closing. The master thread accepts with <code>accept4(SOCK_CLOEXEC)</code>, so client sockets can't leak into spawned programs.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s2">Prerequisite 4, section 2</a></p>
+      </article>
+
+      <article class="qa" id="n2">
+        <div class="qa-id">N2</div>
+        <h3 class="q">Thread per connection or an event loop with epoll: when would you choose each?</h3>
+        <p class="tests"><span class="box-label">Tests</span>The C10K trade-off, and honesty about your own choice.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Thread per connection is simple: blocking code reads top to bottom. But each thread costs a stack and scheduler work, and most connections are idle, so it stops scaling somewhere around thousands of connections. An event loop uses one thread, or one per core, to watch many non-blocking sockets. <code>epoll</code> keeps the interest list in the kernel and returns only ready descriptors, so the cost per wake-up grows with activity, not with the number of connections. The price is that every conversation becomes an explicit state machine with buffers.</p>
+          <p>In my server I used both, deliberately in different places. The HTTP side is a blocking master thread plus one sleeping waiter thread per waiting client, capped at 1,024. That's simple and was fine at the scale I tested: 500 waiters used 536 threads and 15.6 MB. The execution side is an epoll loop, because there a single job's six pipes must be read concurrently, or a child blocks on a full pipe.</p>
+          <p>For a public service with tens of thousands of waiting clients, I'd move the HTTP side to epoll too.</p>
+        </div>
+        <div class="callout impl">
+          <span class="box-label">Be careful</span>
+          <p>Don't describe the project as "an epoll-based HTTP server". Epoll multiplexes the IPC pipes inside each execution worker; the network front end is blocking.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s7">Prerequisite 4, sections 7–8</a></p>
+      </article>
+
+      <article class="qa" id="n3">
+        <div class="qa-id">N3</div>
+        <h3 class="q">What's the difference between level-triggered and edge-triggered epoll, and what goes wrong with each?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Precise event semantics.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Level-triggered, the default, reports a descriptor every time you call <code>epoll_wait</code> while it's still ready. Edge-triggered, <code>EPOLLET</code>, reports it only when it <em>becomes</em> ready.</p>
+          <p>With edge-triggered, if you read only part of the available data, you get no further event, and the connection stalls forever. So you must read or write until <code>EAGAIN</code> every time, and the descriptors must be non-blocking. With level-triggered, the classic mistake is leaving <code>EPOLLOUT</code> registered on a socket or pipe that's idle: it's always writable, so the loop spins at 100% CPU.</p>
+          <p>My execution loop is level-triggered. It drains each response pipe until <code>EAGAIN</code> anyway, and registers <code>EPOLLOUT</code> on a request pipe only while bytes are waiting to be written, clearing it when the write completes. Registering the request pipes with an empty mask still reports <code>EPOLLERR</code> and <code>EPOLLHUP</code>, which is how the loop notices a fork server dying.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s7">Prerequisite 4, section 7</a></p>
+      </article>
+
+      <article class="qa" id="n4">
+        <div class="qa-id">N4</div>
+        <h3 class="q">You send a 10 KB message over TCP. How does the receiver know it has the whole message?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Framing; the most common socket bug.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>It doesn't, unless the protocol says so. TCP delivers an ordered byte stream with no message boundaries: one 10 KB send can arrive as several reads, and two sends can arrive as one. The application needs framing: either a length first, like HTTP's <code>Content-Length</code> or a 4-byte integer, or a delimiter the payload can't contain. The reader loops, accumulating bytes until the frame is complete.</p>
+          <p>My HTTP reader reads until it sees the blank line ending the headers, parses <code>Content-Length</code>, then keeps reading until it has exactly that many body bytes, rejecting headers over 16 KiB and bodies over 2 MiB. The same problem exists on pipes: requests to a fork server are length-prefixed, and responses end with a delimiter containing a random per-job nonce, because the output length isn't known in advance and a fixed marker could be forged by the program's output.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s4">Prerequisite 4, sections 4–5</a></p>
+      </article>
+
+      <article class="qa" id="n5">
+        <div class="qa-id">N5</div>
+        <h3 class="q">How does your server handle a client that connects and never sends anything?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Slowloris-style attacks and timeouts.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Badly, but boundedly. The master thread sets a 5-second receive timeout, <code>SO_RCVTIMEO</code>, and reads the request itself. A silent client holds the master for 5 seconds, then gets a 408 and is closed, and everyone behind it waits those 5 seconds. Ten silent clients in a row could delay a real request by up to 50 seconds. A deliberate slowloris attack, which trickles one byte just before each timeout, is worse, because each read succeeds.</p>
+          <p>The fixes, in order of effort: an overall per-request deadline rather than a per-read timeout; reading requests in an epoll loop so no single client blocks the accept path; limits per client IP; and in production, a reverse proxy such as nginx in front, which buffers whole requests before passing them on. The README lists this limitation.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s3">Prerequisite 4, section 3</a></p>
+      </article>
+
+      <article class="qa" id="n6">
+        <div class="qa-id">N6</div>
+        <h3 class="q">A client disconnects while your server is writing its response. What happens?</h3>
+        <p class="tests"><span class="box-label">Tests</span>SIGPIPE and robust write paths.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>The first write may succeed into the kernel buffer. Once the peer's reset arrives, a further write fails, and by default the process gets SIGPIPE, which terminates it. A server killed by one impatient client is a classic bug.</p>
+          <p>Two defences, and I use both: the server ignores SIGPIPE at start-up, and every socket write uses <code>send(..., MSG_NOSIGNAL)</code>, so the failure is just an <code>EPIPE</code> return code and the waiter thread closes the socket and releases its job reference. Writes are also looped, since <code>send</code> can write fewer bytes than asked, with a 10-second send timeout so a client that stops reading can't hold a waiter thread forever.</p>
+          <p>What I don't do is detect the disconnect <em>while waiting</em>: a waiter sleeping on a condition variable isn't watching its socket. An epoll-based notifier would see <code>EPOLLRDHUP</code> and could cancel the wait.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s2">Prerequisite 4, section 2</a> · <a href="../explanations/06-part-1-network-ingestion.html#s5">Part 1, section 5</a></p>
+      </article>
+    </section>
+
+    <section class="qa-section">
+      <h2>System design</h2>
+
+      <article class="qa" id="n7">
+        <div class="qa-id">N7</div>
+        <h3 class="q">Design an online judge like LeetCode's submission system for 10,000 submissions a minute.</h3>
+        <p class="tests"><span class="box-label">Tests</span>End-to-end design using your project as a starting point, with sizing.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Start with the load: 10,000 per minute is about 167 submissions per second. If a judge run takes 2 CPU-seconds on average, that's \(167 \times 2 \approx 333\) cores busy in steady state, so around 400 or more cores for headroom and peaks. This is a fleet, not one server.</p>
+          <p>Components: an API tier that validates, stores code in object storage, writes a submission row (id, user, problem, status) to a database and enqueues the id to a durable queue such as Kafka or SQS. Judge workers pull ids, fetch code and the problem's test data, compile and run in a sandbox (namespaces, seccomp, cgroups, no network), and write the verdict back. Results reach clients via a notification service.</p>
+          <p>From my project I'd keep the worker internals: compile once, persistent fork servers per program, CPU-time limits, a token comparator with problem-specific checkers, and blame rules separating infrastructure failures from user failures. I'd change the edges: a durable queue instead of in-process POSIX queues, a database instead of in-memory state, and pushing results through a pub/sub channel keyed by submission id instead of condition variables.</p>
+          <p>Other concerns: separate queues per language or priority, contest traffic isolated from practice traffic, and rejudging when test data changes.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s7">Results, section 7</a></p>
+      </article>
+
+      <article class="qa" id="n8">
+        <div class="qa-id">N8</div>
+        <h3 class="q">Polling, long polling, Server-Sent Events or WebSockets: how should a browser learn the verdict?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Push mechanisms and their trade-offs.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p><strong>Short polling</strong> asks every few seconds. It's simplest and works everywhere, but costs requests and adds up to one interval of delay. \(\text{requests} = \text{clients} \times \text{duration} / \text{interval}\).</p>
+          <p><strong>Long polling</strong> sends one request that the server holds until there's news, then the client re-requests. It uses plain HTTP and delivers immediately; each waiting client holds a connection.</p>
+          <p><strong>Server-Sent Events</strong> keep one HTTP response open and stream events down it. That's good for progress updates, only server to client, and the browser reconnects automatically.</p>
+          <p><strong>WebSockets</strong> give a full-duplex channel, for interactive use such as collaborative editing, at the cost of more infrastructure.</p>
+          <p>My server does long polling, one round: submit with <code>wait=true</code>, or <code>GET /api/tickets/&lt;id&gt;?wait=1</code>, and the response arrives when the verdict is published. For 500 clients on an 8.4-second job that was 501 requests, against about 2,100 for the original 2-second poll, estimated. If I wanted live progress, like "4,500 of 10,000 tests", I'd add SSE, since the server already records progress every 500 tests.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s8">Prerequisite 3, section 8</a></p>
+      </article>
+
+      <article class="qa" id="n9">
+        <div class="qa-id">N9</div>
+        <h3 class="q">What's backpressure, and what does your system do under overload?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Bounded queues and graceful degradation.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Backpressure means a slow consumer slows its producers down, instead of work piling up without bound until memory or latency explodes. The alternative under overload is load shedding: reject new work early, cheaply and explicitly.</p>
+          <p>My system does both, at different points. Every buffer is bounded: two queues of 64, a job table of 100,000, 1,024 waiter threads, 2 MiB request bodies, 64 MiB of output per test. AI threads use a blocking send into the execution queue, so generation automatically slows to execution's pace. The master thread uses a non-blocking send and returns 503 when a queue is full, because blocking the only accepting thread would freeze everything. Waiters beyond the cap, or a full job table, also get 503.</p>
+          <p>Sizing: a full execution queue of 64 jobs at about 0.45 jobs per second is roughly 141 seconds of backlog, so shedding beyond that is a reasonable choice. What's missing is a <code>Retry-After</code> header, and prioritisation, such as small jobs first.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s1">Part 2, section 1</a></p>
+      </article>
+
+      <article class="qa" id="n10">
+        <div class="qa-id">N10</div>
+        <h3 class="q">Your LLM calls can fail. How do you retry safely?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Retry policy, backoff, idempotency.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Retry only what might succeed next time: network errors, HTTP 429 and 5xx. Not a 400 or a bad API key. Use exponential backoff so a struggling API isn't hammered, ideally with random jitter so many clients don't retry in sync, and cap attempts and total time.</p>
+          <p>My AI pool makes up to 3 attempts with 1-second and then 2-second backoff and a 120-second timeout each, so the worst case holds a thread for \(3 \times 120 + 1 + 2 = 363\) seconds. I don't add jitter; with 32 threads I'd add it. The call is idempotent from the system's point of view: it only writes two files in that ticket's directory, so a repeat simply overwrites them. And the job is enqueued for execution only after success, so a retry can't run a job twice.</p>
+          <p>A lesson from the original: its queue was configured for 5 attempts with exponential backoff, but the worker caught every exception and stored it as the result, so the queue never saw a failure and never retried. Retry configuration only works if failures actually propagate.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/08-part-3-worker-pools.html#s2">Part 3, section 2</a></p>
+      </article>
+
+      <article class="qa" id="n11">
+        <div class="qa-id">N11</div>
+        <h3 class="q">This runs on one machine. What changes to run it on ten?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Identifying single-machine assumptions.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Four assumptions break.</p>
+          <p><strong>Queues.</strong> POSIX message queues are local to a kernel and lost on restart; I'd replace them with a network queue such as Redis Streams, RabbitMQ or SQS, so any worker machine can pull jobs. The code change is small because workers already just receive a task id.</p>
+          <p><strong>State.</strong> The in-memory table and per-ticket condition variables only work inside one process. Verdicts would go to a shared store, and notification would use pub/sub keyed by ticket, for example Redis pub/sub, so whichever API node holds the client's connection gets told.</p>
+          <p><strong>Files.</strong> Code sits in a local ticket directory. It would move into the task message, if small, or object storage.</p>
+          <p><strong>Routing.</strong> A status request can land on any API node, which is fine once state is shared.</p>
+          <p>The execution worker itself scales out unchanged: each machine runs its own pool sized to its cores. What stays per-machine is exactly the fast path: fork servers and pipes.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s5">Part 2, section 5</a></p>
+      </article>
+
+      <article class="qa" id="n12">
+        <div class="qa-id">N12</div>
+        <h3 class="q">What would you monitor in production?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Operational thinking tied to your system's failure modes.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Traffic and saturation: submissions per second; depth of each queue; busy execution threads; waiting clients; 503 rate. My <code>/healthz</code> already reports queue depths, jobs, waiters and tests executed.</p>
+          <p>Latency, as percentiles rather than averages, split the way the server already splits it: queue wait, compile time, execution time and total. A rising queue wait with flat execution time means add workers; rising execution time means contention or heavier problems.</p>
+          <p>Correctness signals specific to a judge: the distribution of verdicts, and especially the rate of reference errors and LLM errors, because a spike there means bad generated oracles, not bad users. Also the share of jobs with low distinct inputs, which means generators ignoring their seed.</p>
+          <p>Resources: fork failures, zombies, file descriptors in use, disk under the work directory, memory.</p>
+          <p>And for any benchmark or latency alert, the clock that measured it. I learnt that when my laptop's sleep made wall-clock latencies meaningless.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/10-part-5-verdicts.html#s5">Part 5, section 5</a> · <a href="../explanations/11-results-and-takeaways.html#s1">Results, section 1</a></p>
+      </article>
+    </section>
+
+  </main>
+  <div class="pager">
+    <a href="02-os-and-concurrency.html"><span class="lbl">Back</span>← 2 · OS and concurrency</a>
+    <a class="next" href="04-cpp-and-performance.html"><span class="lbl">Next</span>4 · C/C++ and performance →</a>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Concurrent Code Evaluation Server · Explanations</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="style.css">
+<style>
+  .toc{ list-style:none; margin:0 0 40px; padding:0; border-left:2px solid var(--rule); }
+  .toc li{ position:relative; padding:14px 0 14px 22px; border-bottom:1px solid var(--rule); max-width:none; margin:0; }
+  .toc li::before{ content:''; position:absolute; left:-7px; top:22px; width:12px; height:12px; border-radius:50%; background:var(--paper); border:2px solid var(--accent); }
+  .toc li.pre::before{ border-color:var(--ink-soft); }
+  .toc a{ text-decoration:none; display:block; }
+  .toc a:hover .name{ color:var(--accent); }
+  .toc .num{ font-family:'IBM Plex Mono', ui-monospace, Menlo, monospace; font-size:11px; color:var(--accent); text-transform:uppercase; letter-spacing:.08em; display:block; margin-bottom:4px; }
+  .toc li.pre .num{ color:var(--ink-soft); }
+  .toc .name{ font-family:'Fraunces', Georgia, serif; font-size:19px; font-weight:600; color:var(--ink); }
+  .toc .desc{ font-size:14.5px; color:var(--ink-soft); margin-top:4px; max-width:60ch; }
+  .legend{ display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin:16px 0 8px; }
+  .legend > div{ margin:0; font-size:14px; padding:12px 14px; }
+  .legend p{ margin:0; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><span class="here">Explanations</span></div>
+    <h1 class="title">Concurrent Code Evaluation Server</h1>
+    <p class="dek">A from-scratch walkthrough of a multi-threaded C server that stress-tests competitive-programming solutions: from what <code>fork</code> returns to fork servers, epoll and condition variables, with the regression and benchmark results that back each claim. Read in order: each page uses only ideas the pages before it have built.</p>
+  </header>
+  <main>
+    <section>
+      <div class="spec-quote">
+        <span class="box-label">CV · objective line</span>
+        <blockquote>"Architected a multi-threaded C network server to evaluate algorithmic correctness and detect edge-case logic bugs"</blockquote>
+      </div>
+      <p>Prerequisites 1 to 5 build the operating-system, concurrency, networking and testing ideas that sentence relies on. Each Part page then opens with one layer of the project's architecture brief, quoted verbatim, explains it using only earlier pages, and says exactly what the code in <code>src/</code> does, including where it departs from the brief. The results page collects every measurement with the conditions it was taken under.</p>
+    </section>
+
+    <ol class="toc">
+      <li class="pre"><a href="01-processes-and-files.html"><span class="num">Prerequisite 1</span><span class="name">Processes, files, fork and exec</span></a><div class="desc">System calls, file descriptors, fork and copy-on-write, exec, dup2, close-on-exec, wait statuses, zombies, and what runs before main() (LD_PRELOAD, constructors).</div></li>
+      <li class="pre"><a href="02-ipc-and-signals.html"><span class="num">Prerequisite 2</span><span class="name">Pipes, queues, signals and limits</span></a><div class="desc">Pipe capacity and SIGPIPE, the deadlock that broke the original engine, memfd, POSIX message queues, signals, rlimits, wall vs CPU time, timers, pidfd.</div></li>
+      <li class="pre"><a href="03-threads-and-locks.html"><span class="num">Prerequisite 3</span><span class="name">Threads, locks and condition variables</span></a><div class="desc">Data races, mutexes and lock order, read-write locks, condition variables and the lost wake-up, reference counts, pool sizing, blocking vs polling.</div></li>
+      <li class="pre"><a href="04-network-and-event-loops.html"><span class="num">Prerequisite 4</span><span class="name">TCP, HTTP, framing and epoll</span></a><div class="desc">Server sockets, receive timeouts, minimal HTTP, length prefixes vs delimiters with nonces, non-blocking I/O, epoll and the event-loop pattern.</div></li>
+      <li class="pre"><a href="05-stress-testing.html"><span class="num">Prerequisite 5</span><span class="name">Stress testing: oracles, generators and verdicts</span></a><div class="desc">Detection probability \(1-(1-p)^n\), seeds and distinct inputs, token comparison and tolerance, false positives vs false negatives, LLM-written oracles.</div></li>
+      <li><a href="06-part-1-network-ingestion.html"><span class="num">Part 1</span><span class="name">Network and ingestion</span></a><div class="desc">The master TCP thread, request validation, UUIDv4 tickets and collision odds, routing to a queue, and client waiter threads.</div></li>
+      <li><a href="07-part-2-state-and-queues.html"><span class="num">Part 2</span><span class="name">Queues and the job state table</span></a><div class="desc">Two POSIX queues and backpressure, the 80-byte task message, the chained hash map, what the rwlock and per-ticket mutex each protect, eviction.</div></li>
+      <li><a href="08-part-3-worker-pools.html"><span class="num">Part 3</span><span class="name">Two decoupled worker pools</span></a><div class="desc">The 32-thread AI pool with retries, the cores ÷ 2 execution pool, concurrency results, and the LLM-isolation measurement with its limits.</div></li>
+      <li><a href="09-part-4-fuzzing-engine.html"><span class="num">Part 4</span><span class="name">The fuzzing engine</span></a><div class="desc">Compiling, fork servers via a preloaded constructor, six pipes, the nonce trailer, the single-threaded epoll loop, and the ≈2× per-test speed-up.</div></li>
+      <li><a href="10-part-5-verdicts.html"><span class="num">Part 5</span><span class="name">Verification and the verdict publisher</span></a><div class="desc">Growable stream buffers, the token comparator, signal-monitor rules, blame assignment, and the broadcast that wakes waiters.</div></li>
+      <li><a href="11-results-and-takeaways.html"><span class="num">Wrap-up</span><span class="name">Results, and what they support</span></a><div class="desc">Every measurement with its conditions, old vs new engine case by case, which comparisons are fair, the benchmark that the host's sleep invalidated, and conclusions.</div></li>
+    </ol>
+
+    <section>
+      <h2>How to read the boxes</h2>
+      <div class="legend">
+        <div class="spec-quote"><span class="box-label">From the brief or CV</span><p>Verbatim from the architecture brief or the CV objective.</p></div>
+        <div class="callout impl"><span class="box-label">In the code / Be careful</span><p>What the code actually does, where it differs from the brief, and claims that would be inaccurate.</p></div>
+        <div class="callout fix"><span class="box-label">Bug hit and fixed</span><p>Problems met while building and measuring, and how they were fixed.</p></div>
+        <div class="callout result"><span class="box-label">Result</span><p>Numbers from <code>bench/results/</code> and the unit tests, with the run they came from.</p></div>
+        <div class="worked"><span class="box-label">Worked example</span><p>A formula or mechanism applied to small, concrete numbers.</p></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script defer src="render.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+</body>
+</html>

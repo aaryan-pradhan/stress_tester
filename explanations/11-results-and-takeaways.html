@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Results and takeaways · Concurrent Code Evaluation Server</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="style.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script defer src="render.js"></script>
+</head>
+<body>
+<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Wrap-up · Results</span></div>
+    <span class="stage-tag">Wrap-up</span>
+    <h1 class="title">Results, and what they support</h1>
+    <p class="dek">Every measurement in one place, with the conditions it was taken under: verdict correctness case by case against the original engine, speed, concurrency, waiting clients and LLM isolation. Then which comparisons are fair, and which conclusions hold.</p>
+  </header>
+  <main>
+
+    <div class="recap"><span class="box-label">Uses</span>detection probability and blame from <a href="05-stress-testing.html#s3">prerequisite 5</a> · the submit path and waiters from <a href="06-part-1-network-ingestion.html">Part 1</a> · pools and isolation from <a href="08-part-3-worker-pools.html">Part 3</a> · fork servers and the slope method from <a href="09-part-4-fuzzing-engine.html#s2">Part 4, section 2</a> · verdict rules from <a href="10-part-5-verdicts.html">Part 5</a>.</div>
+
+    <section id="s1">
+      <h2>1. Conditions</h2>
+      <div class="tbl-wrap">
+      <table>
+        <tbody>
+          <tr><td>Machine</td><td>Apple M3 laptop, on battery · Colima 0.10.3 VM (Virtualization.framework), Ubuntu 24.04, kernel 6.8, 4 vCPUs, 4 GB, arm64</td></tr>
+          <tr><td>Container</td><td>Debian bookworm, gcc 12.2, glibc 2.36, <code>fs.mqueue.msg_max=64</code>; code built into the image</td></tr>
+          <tr><td>Server config</td><td>defaults: 32 AI threads, 2 execution threads, 1 MiB pipes, 1,000 ms time limit, 256 MiB memory limit</td></tr>
+          <tr><td>Original engine</td><td><code>fuzzer.c</code> from commit <code>d5ae371</code> (the last commit before the rewrite), compiled with <code>gcc -O2</code>, in the same container, driven over its raw TCP protocol (the Node/Redis/PostgreSQL layers weren't run)</td></tr>
+          <tr><td>Run</td><td><code>caffeinate -dims bash bench/run_all.sh</code>, 2026-09-12 18:18–18:22 IST; the host stayed awake for every step</td></tr>
+          <tr><td>Clients</td><td>Python in the same container, timing with <code>time.monotonic()</code>; the server reports its own monotonic <code>queued_ms</code>, <code>compile_ms</code>, <code>exec_ms</code>, <code>server_total_ms</code></td></tr>
+        </tbody>
+      </table>
+      </div>
+      <div class="callout fix">
+        <span class="box-label">Bug hit and fixed · a benchmark invalidated by the laptop sleeping</span>
+        <p><strong>Symptom.</strong> In the first two benchmark runs, 8 concurrent jobs took 180.8 s and 4 took 65.2 s, where about 18 s and 9 s were expected. A job that fails in 2.2 s (<code>oracle-too-slow</code>) took 41.4 s. The original engine showed a 79 s outlier in the same period.</p>
+        <p><strong>Isolating it.</strong> The server's own timings for the slow jobs were normal: 4.3 s of execution, under 1 s of compiling. So the missing time was outside anything the server measured with its monotonic clock. The server log showed no job finishing for 161 s, then two at once. That pointed away from queueing and towards the machine.</p>
+        <p><strong>Cause.</strong> Lima's log recorded the VM clock being corrected by −152.6 s, −113.5 s, −98.7 s and −65.6 s, and <code>pmset -g log</code> showed the laptop entering "Maintenance Sleep" for 101 s, 61 s and more during the run. A sleeping host freezes the VM, and the client's wall-clock timer (<code>time.time()</code>) jumped forward when the VM's clock was corrected.</p>
+        <p><strong>Fix and prevention.</strong> Clients switched to <code>time.monotonic()</code>. The server now reports <code>queued_ms</code> and <code>server_total_ms</code>, so client and server views can be compared. <code>bench/run_all.sh</code> runs under <code>caffeinate</code>, reads <code>pmset</code> after every step and marks a step contaminated if the host slept. Every number on this page comes from a run with no contaminated steps; the earlier runs were discarded, not averaged in.</p>
+      </div>
+    </section>
+
+    <section id="s2">
+      <h2>2. Verdict correctness, case by case</h2>
+      <p>25 regression cases (<code>tests/regression/cases.py</code>), each with the verdict a correct judge must return. "Class" collapses verdicts into three groups: pass, candidate failure (wrong answer, runtime error, time, memory, output or compile error), and reference failure. A class match means the direction and the blame were right even if the label differs.</p>
+      <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Case</th><th>Expected</th><th>Original engine (100 tests)</th><th>New server</th></tr></thead>
+        <tbody>
+          <tr><td>accepted</td><td>ACCEPTED</td><td>ACCEPTED</td><td>ACCEPTED (10,000)</td></tr>
+          <tr><td>wrong-answer-every-7th</td><td>WRONG_ANSWER</td><td>WRONG ANSWER</td><td>WRONG_ANSWER, test 8</td></tr>
+          <tr class="hi"><td>bug-1-in-1000-inputs</td><td>WRONG_ANSWER</td><td><strong>ACCEPTED</strong></td><td>WRONG_ANSWER, test 711</td></tr>
+          <tr><td>compile-error</td><td>COMPILE_ERROR</td><td>COMPILATION ERROR</td><td>COMPILE_ERROR</td></tr>
+          <tr class="hi"><td>trailing-space</td><td>ACCEPTED</td><td><strong>WRONG ANSWER</strong></td><td>ACCEPTED</td></tr>
+          <tr class="hi"><td>no-trailing-newline</td><td>ACCEPTED</td><td><strong>WRONG ANSWER</strong></td><td>ACCEPTED</td></tr>
+          <tr class="hi"><td>float-within-tolerance</td><td>ACCEPTED</td><td><strong>WRONG ANSWER</strong> (no tolerance option)</td><td>ACCEPTED</td></tr>
+          <tr><td>float-exact-mode</td><td>WRONG_ANSWER</td><td>WRONG ANSWER</td><td>WRONG_ANSWER</td></tr>
+          <tr><td>infinite-loop</td><td>TIME_LIMIT</td><td>TIME LIMIT (2 s wall)</td><td>TIME_LIMIT, 1,050 ms CPU</td></tr>
+          <tr><td>sleeps-forever</td><td>TIME_LIMIT</td><td>TIME LIMIT</td><td>TIME_LIMIT, 2,207 ms wall</td></tr>
+          <tr><td>out-of-bounds-read</td><td>RUNTIME_ERROR</td><td>RUNTIME ERROR (11)</td><td>RUNTIME_ERROR (SIGSEGV)</td></tr>
+          <tr><td>uncaught-exception</td><td>RUNTIME_ERROR</td><td>RUNTIME ERROR (6)</td><td>RUNTIME_ERROR (SIGABRT)</td></tr>
+          <tr class="hi"><td>correct-output-exit-code-1</td><td>RUNTIME_ERROR</td><td><strong>ACCEPTED</strong></td><td>RUNTIME_ERROR</td></tr>
+          <tr><td>memory-bomb</td><td>MEMORY_LIMIT</td><td>RUNTIME ERROR (6), class correct</td><td>MEMORY_LIMIT</td></tr>
+          <tr><td>output-flood</td><td>OUTPUT_LIMIT</td><td>RUNTIME ERROR (13), class correct</td><td>OUTPUT_LIMIT</td></tr>
+          <tr><td>oracle-too-slow</td><td>REFERENCE_ERROR</td><td>TIME LIMIT in Brute Force</td><td>REFERENCE_ERROR</td></tr>
+          <tr><td>generator-crash</td><td>REFERENCE_ERROR</td><td>GENERATOR ERROR</td><td>REFERENCE_ERROR</td></tr>
+          <tr><td>oracle-compile-error</td><td>REFERENCE_ERROR</td><td>COMPILATION ERROR (AI's code)</td><td>REFERENCE_ERROR</td></tr>
+          <tr class="hi"><td>input-100000-values</td><td>ACCEPTED</td><td><strong>GENERATOR ERROR (13)</strong></td><td>ACCEPTED</td></tr>
+          <tr class="hi"><td>output-200000-lines</td><td>ACCEPTED</td><td><strong>RUNTIME ERROR (13) in user code</strong></td><td>ACCEPTED</td></tr>
+          <tr class="hi"><td>70kb-output-wrong-last-line</td><td>WRONG_ANSWER</td><td><strong>RUNTIME ERROR (13) in brute force</strong></td><td>WRONG_ANSWER, token 13,500</td></tr>
+          <tr><td>stderr-debug-noise</td><td>ACCEPTED</td><td>ACCEPTED</td><td>ACCEPTED</td></tr>
+          <tr><td>reads-until-eof</td><td>ACCEPTED</td><td>ACCEPTED</td><td>ACCEPTED</td></tr>
+          <tr><td>global-state-fresh-per-test</td><td>ACCEPTED</td><td>ACCEPTED</td><td>ACCEPTED</td></tr>
+          <tr><td>time-seeded-generator</td><td>ACCEPTED</td><td>ACCEPTED</td><td>ACCEPTED, <code>distinct_inputs</code> 1</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <div class="callout result">
+        <span class="box-label">Result · verdict correctness (clean run)</span>
+        <p><strong>Original engine: 15/25 exact, 17/25 class · New server: 25/25 exact, 25/25 class.</strong> The new server also scored 25/25 in two earlier runs of the suite.</p>
+      </div>
+      <div class="eq">
+        \[ \text{one case} = \frac{1}{25} = 4 \text{ percentage points} \qquad 15/25 = 60\% \;\to\; 25/25 = 100\% \]
+        <p class="note">With 25 hand-written cases, percentages exaggerate precision. Say "10 more of 25 cases", or name the failure modes, rather than "40% more accurate".</p>
+      </div>
+      <p><strong>Fairness notes.</strong> One case (<code>float-within-tolerance</code>) tests an option the original never had; without it the original scores 14/24 exact and 16/24 class. Two exact-only misses (<code>memory-bomb</code>, <code>output-flood</code>) are verdict labels the original never had, which is why the class column exists. The remaining class misses are genuine judge bugs: byte comparison (2), an ignored exit code (1), pipe handling (3), and too few tests (1). The cases were written <em>after</em> auditing the original, so they target its known weaknesses. They show those weaknesses are fixed, not that the new server is right on arbitrary submissions.</p>
+    </section>
+
+    <section id="s3">
+      <h2>3. Speed and concurrency</h2>
+      <div class="tbl-wrap">
+      <table>
+        <caption>One job at a time · medians (range) of 5 runs at 100 tests, 3 runs at 10,000</caption>
+        <thead><tr><th>Engine · workload</th><th class="num">Tests</th><th class="num">End to end</th><th class="num">Compile</th><th class="num">Execution</th><th class="num">Per test</th></tr></thead>
+        <tbody>
+          <tr><td>original · a+b</td><td class="num">100</td><td class="num">0.55 s (0.55–0.59)</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+          <tr><td>original · a+b (loop bound patched)</td><td class="num">10,000</td><td class="num">8.97 s (8.96–9.01)</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+          <tr><td>new · a+b</td><td class="num">100</td><td class="num">0.51 s (0.50–0.51)</td><td class="num">464 ms</td><td class="num">39 ms</td><td class="num">397 µs</td></tr>
+          <tr class="hi"><td>new · a+b</td><td class="num">10,000</td><td class="num">4.36 s (4.33–4.51)</td><td class="num">463 ms</td><td class="num">3,896 ms</td><td class="num">390 µs (387–404)</td></tr>
+          <tr><td>new · sort 1,000 ints vs O(n²) oracle</td><td class="num">100</td><td class="num">0.58 s (0.58–0.61)</td><td class="num">483 ms</td><td class="num">97 ms</td><td class="num">974 µs</td></tr>
+          <tr><td>new · sort 1,000 ints vs O(n²) oracle</td><td class="num">10,000</td><td class="num">10.12 s (10.1–10.3)</td><td class="num">476 ms</td><td class="num">9,641 ms</td><td class="num">964 µs</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p>Per-test slopes from Part 4, section 2: original \((8.97 - 0.55)/9{,}900 \approx 0.850\) ms, new \((4.36 - 0.51)/9{,}900 \approx 0.389\) ms, a ratio of about 2.2. At 10,000 tests the job takes \(8.97 / 4.36 \approx 2.06\times\) less time end to end. Every run in each group falls within a narrow range (the new 10,000-test runs spanned 4.33–4.51 s, the original's 8.96–9.01 s), far smaller than the gap between engines. In the a+b runs the candidate's own forked process used 134–139 µs of CPU per test on average, so most of each 390 µs goes to process management and I/O rather than the solution.</p>
+      <div class="tbl-wrap">
+      <table>
+        <caption>N simultaneous 10,000-test a+b jobs, 2 execution threads · single run each</caption>
+        <thead><tr><th class="num">Jobs</th><th class="num">Wall time</th><th class="num">Each job's execution</th><th class="num">Tests / s overall</th><th>Verdicts</th></tr></thead>
+        <tbody>
+          <tr><td class="num">1</td><td class="num">4.44 s</td><td class="num">3,980 ms</td><td class="num">2,250</td><td>1/1 ACCEPTED</td></tr>
+          <tr><td class="num">2</td><td class="num">4.66 s</td><td class="num">4,126–4,169 ms</td><td class="num">4,290</td><td>2/2</td></tr>
+          <tr><td class="num">4</td><td class="num">9.28 s</td><td class="num">4,112–4,180 ms</td><td class="num">4,311</td><td>4/4</td></tr>
+          <tr><td class="num">8</td><td class="num">18.40 s</td><td class="num">4,091–4,116 ms</td><td class="num">4,349</td><td>8/8</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p>The original engine forked one handler per connection, so on Linux it too returned 8/8 correct verdicts for 8 simultaneous 100-test tickets (1.43 s). An earlier macOS run where it got 0/5 didn't reproduce on Linux, so it isn't counted against it.</p>
+    </section>
+
+    <section id="s4">
+      <h2>4. Waiting without polling</h2>
+      <div class="callout result">
+        <span class="box-label">Result · 500 clients waiting on one ticket (clean run)</span>
+        <p><strong>All 500 received the verdict</strong> of a 2,000-test job (a candidate sleeping 2 ms per test), 8.39 s after they started waiting, within 0.102 s of each other · <strong>501 HTTP requests</strong> in total (1 submit + 500 waits) · server during the wait: <strong>536 threads</strong> (500 waiters + 32 AI + 2 execution + master + signal thread), <strong>15.6 MB</strong> resident memory.</p>
+      </div>
+      <div class="eq">
+        \[ \text{requests with a 2 s poll} \approx 500 \times \frac{8.39}{2} \approx 2{,}096 \]
+        <p class="note">Derived, not measured: what the original web page's 2-second status poll would have cost for the same clients over the same wait. Each of those requests ran a PostgreSQL query and a queue lookup in the original design.</p>
+      </div>
+    </section>
+
+    <section id="s5">
+      <h2>5. LLM isolation</h2>
+      <div class="callout result">
+        <span class="box-label">Result · supplied-oracle 2,000-test job, server-side time (clean run, simulated 5,000 ms LLM)</span>
+        <p><strong>Alone:</strong> 1,241 / 1,246 / 1,239 ms · <strong>with 24 LLM calls in flight:</strong> 1,254 / 1,250 / 1,255 ms · queue wait 0 ms in all six · the 24 LLM jobs finished ACCEPTED 21.3 s after submission.</p>
+      </div>
+    </section>
+
+    <section id="s6">
+      <h2>6. Which comparisons are fair</h2>
+      <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Comparison</th><th>Same measurement?</th><th>What else differs</th><th>Verdict</th></tr></thead>
+        <tbody>
+          <tr><td>Regression 15/25 vs 25/25</td><td>yes: same cases, container, compiler, seeds where used</td><td>original runs 100 tests, new runs each case's count (up to 10,000); cases written after auditing the original; 1 case uses a feature the original lacks</td><td>fair for "which known failure modes are fixed", with the 14/24 figure alongside</td></tr>
+          <tr><td>8.97 s vs 4.36 s at 10,000 tests</td><td>yes: same programs, container, medians of 3</td><td>original driven over raw TCP, new over HTTP with a waiter; loop bound patched; different time-limit and I/O mechanisms</td><td>fair for this workload; the per-test cost ratio (~2.2×) is the more precise claim</td></tr>
+          <tr><td>Per-test 0.850 vs 0.389 ms</td><td>derived identically for both</td><td>two-point linear fit; trivial programs; one machine</td><td>fair as "about 2× on small programs"; not a universal constant</td></tr>
+          <tr><td>Concurrency 1/2/4/8 jobs</td><td>yes</td><td>single run per level; one workload</td><td>fair for queueing behaviour; throughput beyond 2 threads untested</td></tr>
+          <tr><td>501 vs 2,096 requests</td><td>no: 2,096 is computed</td><td>the polling client was never run</td><td>arithmetic illustration, not a benchmark</td></tr>
+          <tr><td>Isolation 1,241 vs 1,254 ms</td><td>yes: same job, server clock</td><td>LLM calls were sleeps; 3 runs each</td><td>fair for "LLM latency doesn't block supplied-oracle jobs"; says nothing about real API behaviour</td></tr>
+          <tr><td>macOS audit of the original</td><td>no: clang, native macOS</td><td>different OS, pipes and scheduler</td><td>used only to find failure modes; every number cited comes from the Linux run</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </section>
+
+    <section id="s7">
+      <h2>7. Conclusions</h2>
+      <h3>Supported</h3>
+      <ul>
+        <li>The judge-caused false verdicts found in the original engine (byte comparison, ignored exit codes, pipe buffer limits, reference failures blamed on the user) are fixed: 25/25 regression cases vs 15/25 (<a href="#s2">section 2</a>).</li>
+        <li>Streaming 10,000 tests through persistent fork servers costs about 0.39 ms per test on a trivial program, about half the original's fork+exec cost (<a href="09-part-4-fuzzing-engine.html#s2">Part 4, section 2</a>).</li>
+        <li>10,000 tests instead of 100 turns a bug hitting 1 input in 1,000 from 9.5% likely to be found into 99.995% (<a href="05-stress-testing.html#s3">prerequisite 5, section 3</a>); the regression case was found at test 711.</li>
+        <li>Concurrent jobs queue without slowing each other down, and one broadcast delivered a verdict to 500 waiting clients with no polling (<a href="#s3">sections 3</a>–<a href="#s4">4</a>).</li>
+      </ul>
+      <h3>Not supported</h3>
+      <ul>
+        <li>"Prevents 100% of false negatives": random testing misses bugs with probability \((1-p)^n\), and a wrong oracle can hide any bug (<a href="05-stress-testing.html#s6">prerequisite 5, section 6</a>).</li>
+        <li>"Guarantees low latency": there's no bound; per-test time grows with the programs' own work (964 µs for sort-1000), and a busy queue adds whole job durations.</li>
+        <li>Anything about the live Gemini integration: it was never called.</li>
+        <li>Behaviour under hostile code: there's no sandbox.</li>
+      </ul>
+      <h3>What would make the evidence stronger</h3>
+      <ol>
+        <li>A sample of real accepted and rejected submissions from an online judge, with their official verdicts, as an external correctness test.</li>
+        <li>A run on native Linux hardware, with repeated concurrency runs and 3 and 4 execution threads.</li>
+        <li>ThreadSanitizer on the unit and regression suites.</li>
+        <li>One real LLM request per problem type, to measure generator validity and oracle correctness.</li>
+      </ol>
+    </section>
+
+    <div class="recap"><span class="box-label">Carried forward</span>This is the last page. Every number here is also in <code>README.md</code> and in raw form in <code>bench/results/</code>.</div>
+  </main>
+  <div class="pager">
+    <a href="10-part-5-verdicts.html"><span class="lbl">Back</span>← Part 5 · Verdicts</a>
+    <a class="next" href="index.html"><span class="lbl">Next</span>Contents →</a>
+  </div>
+</div>
+</body>
+</html>

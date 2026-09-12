@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pipes, queues, signals and limits · Concurrent Code Evaluation Server</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="style.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script defer src="render.js"></script>
+</head>
+<body>
+<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Prerequisite 2 · IPC and signals</span></div>
+    <span class="stage-tag">Prerequisite 2</span>
+    <h1 class="title">Pipes, queues, signals and limits</h1>
+    <p class="dek">How processes pass bytes and messages to each other, how the kernel tells a process something went wrong, and how a judge caps a program's time, memory and output. Most of the old engine's wrong verdicts trace back to one of these.</p>
+  </header>
+  <main>
+
+    <div class="recap"><span class="box-label">Uses</span>file descriptors and end of file from <a href="01-processes-and-files.html#s2">page 1, section 2</a> · fork from <a href="01-processes-and-files.html#s3">section 3</a> · exec keeps descriptors from <a href="01-processes-and-files.html#s4">section 4</a> · dup2 from <a href="01-processes-and-files.html#s5">section 5</a> · wait status and signals-as-exit-reason from <a href="01-processes-and-files.html#s7">section 7</a>.</div>
+
+    <section id="s1">
+      <h2>1. Pipes</h2>
+      <p>A <em class="term">pipe</em> is a one-way byte channel inside the kernel with two file descriptors: bytes written to the <em class="term">write end</em> come out of the <em class="term">read end</em> in the same order. Because descriptors survive fork, a parent can create a pipe, fork, and use it to talk to its child. The <em class="term">IPC</em> (inter-process communication) in this project is built from pipes.</p>
+      <p>A pipe has a fixed-size buffer, its <em class="term">capacity</em>. On Linux it defaults to 65,536 bytes (64 KiB). Two rules follow:</p>
+      <ul>
+        <li><strong>A full pipe blocks the writer.</strong> Once the buffer holds 65,536 unread bytes, <code>write</code> waits until the reader removes some.</li>
+        <li><strong>An empty pipe blocks the reader</strong> until data arrives, or returns 0 (end of file) once every write end is closed.</li>
+      </ul>
+      <p><code>fcntl(fd, F_SETPIPE_SZ, n)</code> enlarges the buffer. Unprivileged processes may go up to <code>/proc/sys/fs/pipe-max-size</code>, which read 1,048,576 bytes (1 MiB) in this project's container.</p>
+      <div class="worked">
+        <span class="box-label">Worked example · how many times does a writer block?</span>
+        <p>A program prints the numbers 1 to 200,000, one per line. Count the bytes, including each newline:</p>
+        \[ \begin{aligned} 9 \times 2 + 90 \times 3 + 900 \times 4 + 9{,}000 \times 5 + 90{,}000 \times 6 + 100{,}001 \times 7 &amp;= 18 + 270 + 3{,}600 + 45{,}000 + 540{,}000 + 700{,}007 \\ &amp;= 1{,}288{,}895 \text{ bytes.} \end{aligned} \]
+        <p>With a 64 KiB pipe that's \(1{,}288{,}895 / 65{,}536 \approx 19.7\) buffers' worth, so the writer depends on the reader draining the pipe about 20 times. With a 1 MiB pipe it's \(1{,}288{,}895 / 1{,}048{,}576 \approx 1.2\). A reader that isn't reading at that moment stalls the writer.</p>
+      </div>
+    </section>
+
+    <section id="s2">
+      <h2>2. SIGPIPE, and the classic pipe deadlock</h2>
+      <p>If a process writes to a pipe whose read ends are all closed, the kernel sends it <em class="term">SIGPIPE</em> (signal 13), which kills it by default. A process that ignores SIGPIPE gets the error <code>EPIPE</code> from <code>write</code> instead.</p>
+      <p>A parent with two children and two output pipes can <em class="term">deadlock</em> (each side waits forever for the other) if it reads them one after the other. While it's reading child A to the end, child B fills its pipe and blocks. If A is also waiting on something B controls, nothing moves. The safe patterns are to read all pipes at the same time with an event loop (<a href="04-network-and-event-loops.html">prerequisite 4</a>), or to avoid pipes for program output altogether (section 3).</p>
+      <div class="callout impl">
+        <span class="box-label">In the original engine · three wrong verdicts from pipe handling</span>
+        <p><code>fuzzer.c</code> read each pipe into a fixed 65,536-byte buffer, stopped at 65,535 bytes, read the user's output completely before the brute force's, and then closed the read ends. In the Linux regression run:</p>
+        <ul>
+          <li><strong>A 100,000-value test input</strong> (roughly a megabyte of text) became <code>GENERATOR ERROR (Signal 13)</code>. The parent stopped reading at 65,535 bytes and closed the pipe while the generator was still writing.</li>
+          <li><strong>Two identical 1,288,895-byte outputs</strong> became <code>RUNTIME ERROR (Signal 13) in User Code</code> for a correct solution.</li>
+          <li><strong>A 69,894-byte output that was wrong only in its last line</strong> became <code>RUNTIME ERROR (Signal 13) in Brute Force</code>. The actual wrong answer was never reported.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="s3">
+      <h2>3. memfd: an in-memory file instead of a pipe</h2>
+      <p><code>memfd_create</code> returns a descriptor for an <em class="term">anonymous in-memory file</em>: it lives in RAM, has no name on disk, and disappears when its last descriptor closes. Unlike a pipe, it has no fixed capacity. Writes simply extend it, so a program writing to it never blocks waiting for a reader. The owner can <code>lseek</code> back to offset 0 and read everything once the writer is done.</p>
+      <p>That makes it a good stdin and stdout for a test program. The judge writes the test into one memfd, dups it onto fd 0 and rewinds it; the program reads a real end of file after the last byte; its stdout goes to a second memfd that the judge reads after the program exits. <code>sendfile</code> then copies the result from the memfd into a pipe inside the kernel, without passing through user-space buffers.</p>
+      <div class="callout impl">
+        <span class="box-label">In the code · both memfds live in the fork server</span>
+        <p><code>load_input</code> and the two <code>memfd_create</code> calls in <code>src/forkserver.c</code> build each test's stdin and stdout. <code>send_output</code> uses <code>sendfile</code> to stream stdout back to the worker once the child has exited. The pipes between the worker and the fork server still exist; they carry whole tests and results, and the worker drains them continuously.</p>
+      </div>
+    </section>
+
+    <section id="s4">
+      <h2>4. POSIX message queues</h2>
+      <p>A <em class="term">POSIX message queue</em> is a kernel-managed queue of discrete messages, opened by name with <code>mq_open("/ccs_exec_tasks", ...)</code>. Where a pipe is a byte stream, a queue preserves <em class="term">message boundaries</em>: each <code>mq_send</code> delivers one whole message to exactly one <code>mq_receive</code>, even with many receivers.</p>
+      <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Property</th><th>Behaviour</th></tr></thead>
+        <tbody>
+          <tr><td>Bounded</td><td>Created with <code>mq_maxmsg</code> (how many messages) and <code>mq_msgsize</code> (largest message).</td></tr>
+          <tr><td>Blocking</td><td><code>mq_receive</code> sleeps while the queue is empty. <code>mq_send</code> sleeps while it's full, which is natural <em class="term">backpressure</em>: producers slow down to the consumers' pace.</td></tr>
+          <tr><td>Non-blocking try</td><td><code>mq_timedsend</code> with a deadline that has already passed fails immediately with <code>ETIMEDOUT</code> if the queue is full.</td></tr>
+          <tr><td>Kernel limits</td><td>An unprivileged process can't set <code>mq_maxmsg</code> above <code>fs.mqueue.msg_max</code>, which read 10 in the container. Docker can raise it with <code>--sysctl fs.mqueue.msg_max=64</code>.</td></tr>
+          <tr><td>Scope</td><td>Named and visible to any process in the same IPC namespace; on Linux the queue descriptor is a file descriptor.</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">In the code · small messages, code on disk</span>
+        <p>Queues are created with depth 64 and 256-byte messages (<code>CC_MQ_MAXMSG</code>, <code>CC_MQ_MSGSIZE</code> in <code>include/common.h</code>). If the kernel refuses 64, <code>cc_mq_open</code> retries with 10. A message is a fixed-size <code>cc_task_t</code>: the ticket id, test count, limits, seed and submit time. Source code is far too big for a 256-byte message, so it's written to the ticket directory and the message only says where to look.</p>
+      </div>
+    </section>
+
+    <section id="s5">
+      <h2>5. Signals</h2>
+      <p>A <em class="term">signal</em> is a small asynchronous notification from the kernel (or another process) to a process. Each has a number and a <em class="term">default action</em>. For the signals below the default is to terminate the process, which is exactly how the judge learns that a program crashed: <code>WIFSIGNALED</code> and <code>WTERMSIG</code> from <a href="01-processes-and-files.html#s7">page 1, section 7</a>.</p>
+      <div class="tbl-wrap">
+      <table>
+        <caption>Signal numbers as on Linux (x86-64 and arm64 agree for these)</caption>
+        <thead><tr><th class="num">No.</th><th>Name</th><th>Typical cause in a submission</th><th>Verdict here</th></tr></thead>
+        <tbody>
+          <tr><td class="num">6</td><td>SIGABRT</td><td>failed <code>assert</code>, uncaught C++ exception (<code>std::terminate</code> calls <code>abort</code>)</td><td>runtime error, or memory limit if stderr shows <code>std::bad_alloc</code></td></tr>
+          <tr><td class="num">7</td><td>SIGBUS</td><td>bad memory access of a different kind</td><td>runtime error</td></tr>
+          <tr><td class="num">8</td><td>SIGFPE</td><td>integer division by zero on x86-64</td><td>runtime error</td></tr>
+          <tr><td class="num">9</td><td>SIGKILL</td><td>sent by the judge; cannot be caught or ignored</td><td>time limit if the judge's backstop sent it</td></tr>
+          <tr><td class="num">11</td><td>SIGSEGV</td><td>out-of-bounds access, stack overflow</td><td>runtime error</td></tr>
+          <tr><td class="num">13</td><td>SIGPIPE</td><td>writing to a closed pipe (section 2)</td><td>runtime error</td></tr>
+          <tr><td class="num">14</td><td>SIGALRM</td><td><code>alarm()</code> expired (the old engine's time limit)</td><td>not used any more</td></tr>
+          <tr><td class="num">24</td><td>SIGXCPU</td><td>CPU-time rlimit exceeded</td><td>time limit</td></tr>
+          <tr><td class="num">25</td><td>SIGXFSZ</td><td>file-size rlimit exceeded</td><td>output limit</td></tr>
+          <tr><td class="num">27</td><td>SIGPROF</td><td>profiling timer expired</td><td>time limit</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">Be careful · division by zero doesn't always crash</span>
+        <p>On arm64, the architecture this project's container ran on, integer division by zero doesn't trap: a program computing <code>7 / 0</code> with the divisor hidden from the optimiser printed <code>0</code> and exited normally. On x86-64 the same program is killed by SIGFPE. Don't say "the judge catches division by zero" without naming the platform.</p>
+      </div>
+    </section>
+
+    <section id="s6">
+      <h2>6. Resource limits</h2>
+      <p><code>setrlimit</code> sets per-process <em class="term">resource limits</em> (rlimits). They're inherited across fork and exec, so a judge sets them in the child just before the program runs.</p>
+      <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Limit</th><th>What happens when exceeded</th><th>Value used</th></tr></thead>
+        <tbody>
+          <tr><td><code>RLIMIT_AS</code> (address space)</td><td>memory allocation fails: <code>malloc</code> returns NULL, <code>new</code> throws <code>std::bad_alloc</code></td><td>256 MiB by default (<code>memory_limit_mb</code>)</td></tr>
+          <tr><td><code>RLIMIT_FSIZE</code> (file size)</td><td>a write past the limit raises SIGXFSZ</td><td>64 MiB (<code>CC_OUTPUT_LIMIT_MB</code>), applied to the stdout and stderr memfds</td></tr>
+          <tr><td><code>RLIMIT_CPU</code> (CPU seconds)</td><td>SIGXCPU when the soft limit passes; whole seconds only</td><td>limit rounded up to seconds, plus 1, as a backstop</td></tr>
+          <tr><td><code>RLIMIT_CORE</code></td><td>no core dump files</td><td>0</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </section>
+
+    <section id="s7">
+      <h2>7. Wall time, CPU time and timers</h2>
+      <p><em class="term">Wall time</em> is time on a clock on the wall. <em class="term">CPU time</em> is time a CPU core actually spent running the process (user plus system). They differ whenever a process waits, and whenever several runnable processes share fewer cores than they need.</p>
+      <div class="eq">
+        \[ \text{CPU time received} \approx \text{wall time} \times \min\!\left(1,\ \frac{\text{cores available}}{\text{runnable processes}}\right) \]
+        <p class="note">A rough rule for CPU-bound processes that the scheduler treats equally. A sleeping or blocked process gets almost no CPU time however long the wall clock runs.</p>
+      </div>
+      <div class="worked">
+        <span class="box-label">Worked example · why a wall-clock limit is unfair under load</span>
+        <p>A correct solution needs 0.8 s of CPU and the limit is 1 s. Alone on a core it finishes in about 0.8 s of wall time and passes. Now four jobs each run a candidate and an oracle at once, eight CPU-bound processes on four cores: each gets \(\min(1, 4/8) = 0.5\) of a core, so the solution needs about \(0.8 / 0.5 = 1.6\) s of wall time. A 1 s <em>wall-clock</em> limit fails it. A 1 s <em>CPU-time</em> limit still passes it, because it used only 0.8 s of CPU.</p>
+      </div>
+      <p>Two timers matter here. <code>alarm(s)</code> sends SIGALRM after \(s\) seconds of wall time. <code>setitimer(ITIMER_PROF, ...)</code> sends SIGPROF after a given amount of CPU time, with millisecond precision. A child created by fork does <em>not</em> inherit its parent's timers, but timers <em>do</em> survive exec. That's why the old engine could call <code>alarm(2)</code> in the child and then exec the user's program.</p>
+      <div class="callout impl">
+        <span class="box-label">In the code · CPU time decides, wall time is only a backstop</span>
+        <p>The original engine called <code>alarm(2)</code> before exec, a 2 s wall-clock limit, with user and brute force running at the same time. The fork server instead sets <code>ITIMER_PROF</code> to the limit plus 50 ms in each test's child. It must be set after fork, because the fork server's own timers wouldn't be inherited. It also records CPU time with <code>wait4</code> and kills a child that exceeds \(2 \times \text{limit} + 200\) ms of wall time, which catches programs that sleep or block without using CPU. In the clean regression run an infinite loop under a 1,000 ms limit was stopped after 1,050 ms of CPU, and a program sleeping forever after 2,207 ms of wall time. Before <code>ITIMER_PROF</code> was added, the same loop ran until <code>RLIMIT_CPU</code> fired at 2,000 ms.</p>
+      </div>
+    </section>
+
+    <section id="s8">
+      <h2>8. Waiting for a child with a timeout: pidfd</h2>
+      <p><code>waitpid</code> blocks until a child exits, with no timeout. <code>pidfd_open(pid)</code> (Linux 5.3 and later) returns a file descriptor that becomes readable when that process exits. Passing it to <code>poll</code> with a timeout gives "wait for this child, but at most \(t\) milliseconds", without signal handlers and without interfering with other threads' children. If poll times out, the judge sends SIGKILL and then reaps the child with <code>wait4</code>.</p>
+      <div class="callout impl">
+        <span class="box-label">In the code · two uses</span>
+        <p><code>wait_child</code> in <code>src/forkserver.c</code> enforces the per-test wall-clock backstop. <code>wait_pid_timeout</code> in <code>src/engine.c</code> gives <code>g++</code> 60 s to compile (<code>CC_COMPILE_TIMEOUT_MS</code>).</p>
+      </div>
+    </section>
+
+    <div class="recap"><span class="box-label">Carried forward</span>pipes, 64 KiB default capacity, F_SETPIPE_SZ up to 1 MiB · SIGPIPE/EPIPE and the sequential-read deadlock · memfd and sendfile · POSIX message queues (bounded, blocking, one receiver per message, backpressure, msg_max) · signal numbers and default actions · RLIMIT_AS/FSIZE/CPU/CORE · wall time vs CPU time and the contention rule · alarm vs ITIMER_PROF · pidfd_open + poll.</div>
+  </main>
+  <div class="pager">
+    <a href="01-processes-and-files.html"><span class="lbl">Back</span>← 1 · Processes</a>
+    <a class="next" href="03-threads-and-locks.html"><span class="lbl">Next</span>Prerequisite 3 · Threads and locks →</a>
+  </div>
+</div>
+</body>
+</html>

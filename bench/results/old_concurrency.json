@@ -1,0 +1,37 @@
+[
+  {
+    "concurrent": 1,
+    "wall_seconds": 0.59,
+    "verdicts": [
+      "ACCEPTED"
+    ],
+    "accepted": 1
+  },
+  {
+    "concurrent": 5,
+    "wall_seconds": 0.875,
+    "verdicts": [
+      "ACCEPTED",
+      "ACCEPTED",
+      "ACCEPTED",
+      "ACCEPTED",
+      "ACCEPTED"
+    ],
+    "accepted": 5
+  },
+  {
+    "concurrent": 8,
+    "wall_seconds": 1.433,
+    "verdicts": [
+      "ACCEPTED",
+      "ACCEPTED",
+      "ACCEPTED",
+      "ACCEPTED",
+      "ACCEPTED",
+      "ACCEPTED",
+      "ACCEPTED",
+      "ACCEPTED"
+    ],
+    "accepted": 8
+  }
+]

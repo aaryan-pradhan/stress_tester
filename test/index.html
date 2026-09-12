@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Interview Prep · Concurrent Code Evaluation Server</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="qa.css">
+<style>
+  .toc{ list-style:none; margin:0 0 32px; padding:0; border-left:2px solid var(--rule); }
+  .toc li{ position:relative; padding:14px 0 14px 22px; border-bottom:1px solid var(--rule); max-width:none; margin:0; }
+  .toc li::before{ content:''; position:absolute; left:-7px; top:22px; width:12px; height:12px; border-radius:50%; background:var(--paper); border:2px solid var(--accent); }
+  .toc a{ text-decoration:none; display:block; }
+  .toc a:hover .name{ color:var(--accent); }
+  .toc .num{ font-family:'IBM Plex Mono', ui-monospace, Menlo, monospace; font-size:11px; color:var(--accent); text-transform:uppercase; letter-spacing:.08em; display:block; margin-bottom:4px; }
+  .toc .name{ font-family:'Fraunces', Georgia, serif; font-size:19px; font-weight:600; color:var(--ink); }
+  .toc .desc{ font-size:14.5px; color:var(--ink-soft); margin-top:4px; max-width:60ch; }
+  .cv li{ margin-bottom:10px; }
+  .cv .qref{ font-family:'IBM Plex Mono', ui-monospace, Menlo, monospace; font-size:12px; margin-left:6px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><span class="here">Interview prep</span></div>
+    <span class="stage-tag">70 questions</span>
+    <h1 class="title">Concurrent Code Evaluation Server: interview prep</h1>
+    <p class="dek">Questions and written answers that defend the agreed CV bullets, followed by fundamentals for backend, systems and quant-developer interviews. Every project number traces to <code>bench/results/</code>, the unit tests or the code; every answer links to the explanation it relies on.</p>
+  </header>
+  <main>
+
+    <section>
+      <h2>The bullets these answers defend</h2>
+      <div class="cv">
+        <p class="cv-title">Concurrent Code Evaluation Server | C, Linux, POSIX | <em>dates when you built it</em></p>
+        <ul>
+          <li>Built a multi-threaded C server that stress-tests C++ solutions against a brute-force oracle, feeding a 32-thread LLM pool and a CPU-bound executor through two POSIX message queues (job time +1% with 24 simulated LLM calls in flight). <a class="qref" href="01-project-deep-dive.html#q4">Q4–Q7</a></li>
+          <li>Replaced per-test fork+exec with persistent LD_PRELOAD fork servers driven by a single-threaded epoll loop over 6 non-blocking pipes: 10,000 tests in 4.4 s vs 9.0 s (~2.2× lower per-test cost). <a class="qref" href="01-project-deep-dive.html#q8">Q8–Q12</a></li>
+          <li>Implemented an rwlock-protected in-memory job table with per-ticket condition variables; client threads sleep until the verdict is broadcast, serving 500 concurrent waiters with 501 requests (vs ~2,100 with 2 s polling, estimated). <a class="qref" href="01-project-deep-dive.html#q13">Q13–Q16</a></li>
+          <li>Built signal/rlimit verdict monitoring (SIGSEGV, SIGABRT, ITIMER_PROF CPU limits, memory and output limits) and a whitespace-agnostic token comparator: correct verdicts on 25/25 regression cases vs 15/25 for the previous engine. <a class="qref" href="01-project-deep-dive.html#q17">Q17–Q20</a></li>
+        </ul>
+      </div>
+    </section>
+
+    <ol class="toc">
+      <li><a href="01-project-deep-dive.html"><span class="num">1 · 25 questions · Q1–Q25</span><span class="name">Project deep-dive</span></a><div class="desc">The two-minute story, contribution, one cluster per bullet, the hardest bug, evaluation, security and what you'd do next.</div></li>
+      <li><a href="02-os-and-concurrency.html"><span class="num">2 · 14 questions · O1–O14</span><span class="name">OS and concurrency</span></a><div class="desc">Processes and fork, posix_spawn, zombies, signals, IPC choices, pipe deadlock, virtual memory, locks, deadlock, condition variables, rwlocks, races, context switches.</div></li>
+      <li><a href="03-networking-and-system-design.html"><span class="num">3 · 12 questions · N1–N12</span><span class="name">Networking and system design</span></a><div class="desc">accept and the backlog, threads vs epoll, triggering modes, framing, slow clients, SIGPIPE; designing an online judge, push mechanisms, backpressure, retries, scaling out, monitoring.</div></li>
+      <li><a href="04-cpp-and-performance.html"><span class="num">4 · 12 questions · P1–P12</span><span class="name">C/C++ and performance</span></a><div class="desc">Undefined behaviour, overflow, floating point, struct padding, linking, stdio buffering, a comparator in C; measuring latency, profiling, system-call cost, hash tables, fast I/O.</div></li>
+      <li><a href="05-behavioral.html"><span class="num">5 · 7 questions · B1–B7</span><span class="name">Behavioral</span></a><div class="desc">Auditing inherited code, a wrong design, misleading data, verifying AI-written code, walking back a claim, working around constraints, relevance to the role.</div></li>
+    </ol>
+
+    <section>
+      <h2>Numbers to know cold</h2>
+      <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>What</th><th>Number</th><th>Condition</th></tr></thead>
+        <tbody>
+          <tr><td>Regression verdicts</td><td>25/25 new · 15/25 old (17/25 class; 14/24 without the tolerance case)</td><td>25 hand-built cases, same container</td></tr>
+          <tr><td>10,000 a+b tests end to end</td><td>4.36 s (4.33–4.51) vs 8.97 s (8.96–9.01)</td><td>median of 3, 4 vCPUs arm64</td></tr>
+          <tr><td>Per-test cost</td><td>≈0.39 ms vs ≈0.85 ms (≈2.2×)</td><td>two-point slope, 100 vs 10,000 tests</td></tr>
+          <tr><td>Compile three programs</td><td>463 ms median</td><td>g++ -O2, sequential</td></tr>
+          <tr><td>Concurrency</td><td>1/2/4/8 jobs: 4.44 / 4.66 / 9.28 / 18.40 s; ≈4,300 tests/s at 2+</td><td>2 execution threads, single runs</td></tr>
+          <tr><td>Waiters</td><td>500 served by 501 requests; 536 threads; 15.6 MB RSS; ~2,100 polls estimated</td><td>one 2,000-test job, 8.4 s</td></tr>
+          <tr><td>Isolation</td><td>1,241 → 1,254 ms (median); 0 ms queue wait</td><td>24 <strong>simulated</strong> 5 s LLM calls</td></tr>
+          <tr><td>Time limit precision</td><td>infinite loop stopped at 1,050 ms CPU; sleeper at 2,207 ms wall</td><td>1,000 ms limit</td></tr>
+          <tr><td>Detection probability, p = 1/1000</td><td>9.5% at 100 tests · 99.995% at 10,000 · found at test 711</td><td>independent distinct tests</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>Be ready to explain</h2>
+      <div class="callout impl">
+        <span class="box-label">Before any interview</span>
+        <ul>
+          <li><strong>Dates and authorship.</strong> The Git history shows the prototype committed by another author (2026-08-24) and the C server written on 2026-09-12. Put truthful dates on the CV and have a clear, honest account of your role and any AI assistance (deep-dive Q2, behavioral B4).</li>
+          <li><strong>The LLM path was never run against the real API</strong>: say "simulated" (Q6).</li>
+          <li><strong>2.2× has conditions</strong>: trivial programs, one VM, a two-point fit (Q12, Q23).</li>
+          <li><strong>epoll is inside the execution workers</strong>, not on the HTTP front end (N2).</li>
+          <li><strong>"3 persistent processes" means per job</strong>, and "zero polling" means no state polling: waits still have deadlines (Q15).</li>
+          <li><strong>Not a sandbox</strong> (Q24). Don't imply it can run untrusted code.</li>
+          <li><strong>The code is uncommitted</strong> on branch <code>c-eval-server</code>. Commit it before linking the repository anywhere.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section>
+      <h2>How to use this</h2>
+      <ol>
+        <li>Read the <a href="../explanations/index.html">explanations</a> first; each answer's "Review" link points to the section it relies on.</li>
+        <li>Say each deep-dive answer out loud, aiming for about 90 seconds (Q1 up to 2 minutes). Then close the page and answer the follow-up boxes without reading.</li>
+        <li>Rewrite Q2 and every behavioral answer in your own words, keeping only what's true for you.</li>
+        <li>Read the red "Be careful" boxes last, just before an interview: they're the phrasings that would get you caught.</li>
+      </ol>
+    </section>
+  </main>
+</div>
+</body>
+</html>

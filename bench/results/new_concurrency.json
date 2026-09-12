@@ -1,0 +1,132 @@
+[
+  {
+    "concurrent": 1,
+    "wall_seconds": 4.443581426000037,
+    "latencies": [
+      4.443321417999869
+    ],
+    "accepted": 1,
+    "total_tests": 10000,
+    "jobs": [
+      {
+        "latency_s": 4.443,
+        "exec_ms": 3980,
+        "compile_ms": 460
+      }
+    ]
+  },
+  {
+    "concurrent": 2,
+    "wall_seconds": 4.662080978000176,
+    "latencies": [
+      4.623634072000186,
+      4.661931955
+    ],
+    "accepted": 2,
+    "total_tests": 20000,
+    "jobs": [
+      {
+        "latency_s": 4.662,
+        "exec_ms": 4169,
+        "compile_ms": 491
+      },
+      {
+        "latency_s": 4.624,
+        "exec_ms": 4126,
+        "compile_ms": 494
+      }
+    ]
+  },
+  {
+    "concurrent": 4,
+    "wall_seconds": 9.278864526999769,
+    "latencies": [
+      4.653117809999912,
+      4.66421376199969,
+      9.260322948000066,
+      9.278179933000047
+    ],
+    "accepted": 4,
+    "total_tests": 40000,
+    "jobs": [
+      {
+        "latency_s": 4.664,
+        "exec_ms": 4180,
+        "compile_ms": 481
+      },
+      {
+        "latency_s": 4.653,
+        "exec_ms": 4167,
+        "compile_ms": 483
+      },
+      {
+        "latency_s": 9.26,
+        "exec_ms": 4115,
+        "compile_ms": 491
+      },
+      {
+        "latency_s": 9.278,
+        "exec_ms": 4112,
+        "compile_ms": 501
+      }
+    ]
+  },
+  {
+    "concurrent": 8,
+    "wall_seconds": 18.39520858500009,
+    "latencies": [
+      4.585357337000005,
+      4.593836660999841,
+      9.214058893000129,
+      9.229195851999975,
+      13.789738123999996,
+      13.799226107000322,
+      18.38774536200026,
+      18.393782589999773
+    ],
+    "accepted": 8,
+    "total_tests": 80000,
+    "jobs": [
+      {
+        "latency_s": 4.594,
+        "exec_ms": 4112,
+        "compile_ms": 479
+      },
+      {
+        "latency_s": 9.214,
+        "exec_ms": 4107,
+        "compile_ms": 519
+      },
+      {
+        "latency_s": 4.585,
+        "exec_ms": 4107,
+        "compile_ms": 475
+      },
+      {
+        "latency_s": 9.229,
+        "exec_ms": 4116,
+        "compile_ms": 518
+      },
+      {
+        "latency_s": 13.799,
+        "exec_ms": 4096,
+        "compile_ms": 472
+      },
+      {
+        "latency_s": 13.79,
+        "exec_ms": 4091,
+        "compile_ms": 483
+      },
+      {
+        "latency_s": 18.394,
+        "exec_ms": 4115,
+        "compile_ms": 487
+      },
+      {
+        "latency_s": 18.388,
+        "exec_ms": 4109,
+        "compile_ms": 478
+      }
+    ]
+  }
+]

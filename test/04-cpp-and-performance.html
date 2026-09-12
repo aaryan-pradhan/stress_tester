@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>C/C++ and Performance · Interview Prep</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="qa.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script defer src="render.js"></script>
+</head>
+<body>
+<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><a href="index.html">Interview prep</a><span class="sep">/</span><span class="here">4 · C/C++ and performance</span></div>
+    <span class="stage-tag">12 questions</span>
+    <h1 class="title">C/C++ and performance</h1>
+    <p class="dek">Language-level and measurement questions for systems and quant-developer roles: undefined behaviour, numbers, linking, buffering, struct layout, and how to measure and reduce latency without fooling yourself.</p>
+  </header>
+  <main>
+
+    <nav class="qindex" aria-label="Questions on this page">
+      <h2>Questions</h2>
+      <div class="group">Language</div>
+      <ul>
+        <li><a href="#p1"><span class="qn">P1</span>Undefined behaviour</a></li>
+        <li><a href="#p2"><span class="qn">P2</span>Integer overflow edge cases</a></li>
+        <li><a href="#p3"><span class="qn">P3</span>Comparing floating-point output</a></li>
+        <li><a href="#p4"><span class="qn">P4</span>Struct padding: size of a task</a></li>
+        <li><a href="#p5"><span class="qn">P5</span>Linking, LD_PRELOAD, constructors</a></li>
+        <li><a href="#p6"><span class="qn">P6</span>stdio buffering and fork</a></li>
+        <li><a href="#p7"><span class="qn">P7</span>Implement the token comparator</a></li>
+      </ul>
+      <div class="group">Performance</div>
+      <ul>
+        <li><a href="#p8"><span class="qn">P8</span>Measuring latency correctly</a></li>
+        <li><a href="#p9"><span class="qn">P9</span>Profiling a slow C program</a></li>
+        <li><a href="#p10"><span class="qn">P10</span>Reducing system-call cost</a></li>
+        <li><a href="#p11"><span class="qn">P11</span>Chaining vs open addressing</a></li>
+        <li><a href="#p12"><span class="qn">P12</span>Fast I/O and judge timing</a></li>
+      </ul>
+    </nav>
+
+    <section class="qa-section">
+      <h2>Language</h2>
+
+      <article class="qa" id="p1">
+        <div class="qa-id">P1</div>
+        <h3 class="q">What is undefined behaviour, and why can't a judge rely on it crashing?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Understanding that UB is an optimiser contract, not "a crash".</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Undefined behaviour is code the standard places no requirements on: dereferencing a null or dangling pointer, reading out of bounds, signed integer overflow, a data race. The compiler may assume it never happens and optimise on that assumption, so the result can be a crash, a wrong answer, or code that silently disappears.</p>
+          <p>I hit this directly. A regression case was meant to crash with a null-pointer write. Under <code>g++ -O2</code> it exited normally: the disassembly showed the write had been removed entirely, because the optimiser may assume a write through null never happens. With no output, the judge correctly reported a wrong answer. The same code segfaulted when built with clang on macOS. I replaced the case with an out-of-bounds read at a huge index, which the optimiser can't remove, and that reliably gave SIGSEGV.</p>
+          <p>Another platform difference: integer division by zero traps with SIGFPE on x86-64 but returns 0 on arm64, where the container ran.</p>
+          <p>For finding UB in your own code: <code>-fsanitize=address,undefined</code> in tests, and <code>-Wall -Wextra</code>. My server builds with zero warnings under those flags.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/01-processes-and-files.html#s9">Prerequisite 1, section 9</a> · <a href="../explanations/02-ipc-and-signals.html#s5">Prerequisite 2, section 5</a></p>
+      </article>
+
+      <article class="qa" id="p2">
+        <div class="qa-id">P2</div>
+        <h3 class="q">A solution adds two numbers each up to \(10^9\) into an <code>int</code>. What goes wrong, and how would a generator catch it?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Integer ranges and edge-case test design.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>A 32-bit signed <code>int</code> holds up to \(2^{31} - 1 = 2{,}147{,}483{,}647\). Two values of \(10^9\) sum to \(2 \times 10^9\), which fits, but three don't, and neither does \(1.5 \times 10^9 + 1.5 \times 10^9\). Signed overflow is undefined behaviour, so in practice it usually wraps to a negative number, but the compiler is allowed to assume it can't happen at all.</p>
+          <p>Random uniform inputs rarely catch it. If a bug needs both values above \(1.07 \times 10^9\) and values are uniform on \([1, 10^9]\), it never triggers. Even when it's possible, the probability per test can be tiny. That's why my generator prompt asks for extreme values on some seeds (the maximum, the minimum, zero, all-equal inputs) instead of relying on test count. The fix in the solution is <code>long long</code>, or <code>__int128</code> for products of 64-bit values.</p>
+          \[ P(\text{detect}) = 1 - (1-p)^n \]
+          <p>With \(p = 10^{-6}\) and \(n = 10{,}000\), that's only about 1%. Deliberately generating the maximum on, say, one seed in ten makes \(p = 0.1\), and 50 tests find it with probability \(1 - 0.9^{50} \approx 99.5\%\).</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/05-stress-testing.html#s3">Prerequisite 5, section 3</a></p>
+      </article>
+
+      <article class="qa" id="p3">
+        <div class="qa-id">P3</div>
+        <h3 class="q">How should a judge compare floating-point answers, and why not compare integers the same way?</h3>
+        <p class="tests"><span class="box-label">Tests</span>IEEE-754 limits.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Two correct programs can print slightly different reals, because of rounding in intermediate steps or printing precision. The standard rule accepts if either the absolute or the relative error is within epsilon:</p>
+          \[ |a - b| \le \varepsilon \quad \text{or} \quad |a - b| \le \varepsilon\,|a| \]
+          <p>The relative form matters for large magnitudes: at \(10^{12}\), a double's spacing is about \(10^{-4}\), so an absolute \(10^{-6}\) is impossible to meet. For example, 0.432399513 against 0.4323995 differ by \(1.3 \times 10^{-8}\), which passes at \(\varepsilon = 10^{-6}\).</p>
+          <p>Integers must be exact. A double has 53 bits of mantissa, so it represents all integers exactly only up to \(2^{53} \approx 9.0 \times 10^{15}\). Answers to 64-bit problems go up to about \(9.2 \times 10^{18}\), where \(10^{18}\) and \(10^{18} + 1\) round to the same double. Parsing both as doubles and comparing with tolerance would accept an off-by-one answer. My comparator applies tolerance only when a token contains a decimal point or exponent, and never to two integers.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/05-stress-testing.html#s5">Prerequisite 5, section 5</a></p>
+      </article>
+
+      <article class="qa" id="p4">
+        <div class="qa-id">P4</div>
+        <h3 class="q">Your queue message is a struct with a 37-byte char array, four <code>uint32_t</code>, two <code>uint64_t</code> and a <code>double</code>. What's its size?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Alignment and padding arithmetic.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Each member starts at a multiple of its alignment, and the struct's size is rounded up to a multiple of its largest alignment, 8 here. Going through <code>cc_task_t</code> in order:</p>
+          <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>Member</th><th class="num">Size</th><th class="num">Align</th><th class="num">Offset</th></tr></thead>
+            <tbody>
+              <tr><td><code>char ticket[37]</code></td><td class="num">37</td><td class="num">1</td><td class="num">0</td></tr>
+              <tr><td>3 bytes padding</td><td class="num">3</td><td class="num">—</td><td class="num">37</td></tr>
+              <tr><td><code>uint32_t flags, tests, time_limit_ms, memory_limit_mb</code></td><td class="num">16</td><td class="num">4</td><td class="num">40</td></tr>
+              <tr><td><code>uint64_t seed</code></td><td class="num">8</td><td class="num">8</td><td class="num">56</td></tr>
+              <tr><td><code>uint64_t submitted_us</code></td><td class="num">8</td><td class="num">8</td><td class="num">64</td></tr>
+              <tr><td><code>double float_tolerance</code></td><td class="num">8</td><td class="num">8</td><td class="num">72</td></tr>
+            </tbody>
+          </table>
+          </div>
+          <p>Total 80, already a multiple of 8, so there's no tail padding. I checked it on the container with <code>sizeof</code> and <code>offsetof</code>: 80, with <code>seed</code> at 56. Reordering largest members first would still be 80 here, since 37 + 3 rounds the same way.</p>
+          <p>It matters because the struct is copied byte for byte through a message queue. That's safe inside one process or one build, but raw structs aren't a portable wire format across compilers, architectures or versions.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s1">Part 2, section 1</a></p>
+      </article>
+
+      <article class="qa" id="p5">
+        <div class="qa-id">P5</div>
+        <h3 class="q">Static vs dynamic linking: what's the difference, and how does <code>LD_PRELOAD</code> fit in?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Program start-up and symbol resolution.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Static linking copies library code into the executable at build time: no dependencies at run time, larger binaries, and no way to swap a library. Dynamic linking records the needed shared libraries; at start-up the dynamic loader maps them, resolves symbols, runs their constructors, then the program's own static initialisers, then <code>main</code>.</p>
+          <p><code>LD_PRELOAD</code> tells the loader to load extra libraries first. Their symbols take precedence, which is how people interpose functions like <code>malloc</code>, and their constructors run before the program's code.</p>
+          <p>I used only the constructor part. My preloaded library's constructor turns the process into a fork server before <code>main</code>, and each forked child returns from it into the program's normal start-up. The cost of exec plus dynamic loading is paid once per program per job, instead of per test. The limitation is that statically linked binaries ignore <code>LD_PRELOAD</code>; the judge compiles every binary itself, dynamically, so that can't happen.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/01-processes-and-files.html#s9">Prerequisite 1, section 9</a> · <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Part 4, section 3</a></p>
+      </article>
+
+      <article class="qa" id="p6">
+        <div class="qa-id">P6</div>
+        <h3 class="q">A program prints a line and then forks. Why might the line appear twice?</h3>
+        <p class="tests"><span class="box-label">Tests</span>stdio buffering modes and fork.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>stdio buffers output in user space. Writing to a terminal, stdout is line-buffered, flushed at each newline. Writing to a pipe or file, it's fully buffered, flushed when the buffer fills or at exit. If a program <code>printf</code>s to a pipe and then forks, the unflushed buffer is copied into the child, and both processes flush it when they exit. The line appears twice, or once per child.</p>
+          <p>The original engine showed exactly this. Its start-up banner was printed with <code>printf</code>, its stdout was a pipe to the Node worker, and it forked a handler per ticket. In the audit the banner appeared 25 times for 25 tickets.</p>
+          <p>Fixes: <code>fflush(stdout)</code> before fork, or <code>setvbuf</code> to line-buffered, or unbuffered writes. My fork server library never uses stdio at all, only <code>write</code> and formatted strings in its own buffers, so there's nothing to duplicate into the test processes. Children that exit without flushing should call <code>_exit</code>, which skips stdio flushing.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Part 4, section 3</a></p>
+      </article>
+
+      <article class="qa" id="p7">
+        <div class="qa-id">P7</div>
+        <h3 class="q">Implement a whitespace-insensitive output comparison in C that doesn't allocate.</h3>
+        <p class="tests"><span class="box-label">Tests</span>Coding a metric the project uses; pointer handling and complexity.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+<pre class="code"><code>#include &lt;ctype.h&gt;
+#include &lt;string.h&gt;
+
+/* Advance *pos past whitespace; return the next token's start and length, or 0 at the end. */
+static int next_token(const char *s, size_t n, size_t *pos, const char **tok, size_t *len) {
+    size_t i = *pos;
+    while (i &lt; n &amp;&amp; isspace((unsigned char)s[i])) i++;
+    if (i == n) { *pos = i; return 0; }
+    size_t start = i;
+    while (i &lt; n &amp;&amp; !isspace((unsigned char)s[i])) i++;
+    *tok = s + start; *len = i - start; *pos = i;
+    return 1;
+}
+
+/* Returns 0 if equal, otherwise the 1-based index of the first differing token. */
+size_t first_mismatch(const char *a, size_t na, const char *b, size_t nb) {
+    size_t pa = 0, pb = 0, index = 0;
+    for (;;) {
+        const char *ta, *tb; size_t la = 0, lb = 0;
+        int ha = next_token(a, na, &amp;pa, &amp;ta, &amp;la);
+        int hb = next_token(b, nb, &amp;pb, &amp;tb, &amp;lb);
+        index++;
+        if (!ha &amp;&amp; !hb) return 0;
+        if (ha != hb || la != lb || memcmp(ta, tb, la) != 0) return index;
+    }
+}</code></pre>
+          <p>Time is \(O(n_a + n_b)\), one pass each; memory is \(O(1)\). Two details: cast to <code>unsigned char</code> before <code>isspace</code>, because passing a negative <code>char</code> is undefined; and take lengths, not NUL-terminated strings, since program output may contain NUL bytes. The project's version adds the float-tolerance check when bytes differ, and reports both tokens.</p>
+        </div>
+        <div class="followup">
+          <span class="box-label">Likely follow-up</span>
+          <p><strong>"The outputs are 1 GB each, streamed."</strong> Keep the same state machine but feed it chunks. The only extra state is a partial token carried over a chunk boundary, bounded by the maximum token length.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/10-part-5-verdicts.html#s2">Part 5, section 2</a></p>
+      </article>
+    </section>
+
+    <section class="qa-section">
+      <h2>Performance</h2>
+
+      <article class="qa" id="p8">
+        <div class="qa-id">P8</div>
+        <h3 class="q">How do you measure latency without fooling yourself?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Measurement discipline; critical for quant and systems roles.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p><strong>Use a monotonic clock.</strong> Wall-clock time can jump when the system time is corrected. I learnt this the hard way: my laptop slept during a benchmark, the VM's clock was stepped forward by up to 152 seconds, and client latencies measured with wall-clock time went from about 18 to 180 seconds while the server's monotonic timings stayed normal.</p>
+          <p><strong>Control the environment.</strong> Same machine, nothing else heavy running, the host kept awake. My benchmark script checks the power log after each step and marks it contaminated if the host slept.</p>
+          <p><strong>Repeat, and report spread.</strong> Medians with ranges, not a single run: my 10,000-test runs were 4.33 to 4.51 seconds.</p>
+          <p><strong>Split the time.</strong> Queue wait, compile, execution and total, so a change can be attributed.</p>
+          <p><strong>Percentiles for services.</strong> p50, p99 and max, because averages hide tails.</p>
+          <p><strong>Avoid coordinated omission.</strong> A load generator that waits for each response before sending the next hides stalls; send on a schedule and measure from when each request <em>should</em> have gone.</p>
+          <p><strong>Warm up.</strong> Page cache, CPU frequency scaling and lazy initialisation distort the first runs.</p>
+          <p>And subtract fixed costs when you want a marginal cost. I compared 100 and 10,000-test runs to get per-test cost.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s1">Results, section 1</a></p>
+      </article>
+
+      <article class="qa" id="p9">
+        <div class="qa-id">P9</div>
+        <h3 class="q">A C program is slower than expected. How do you find out why?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Profiling workflow.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>First decide whether time is CPU, waiting, or the kernel: compare wall time with user and system CPU time, from <code>time</code> or <code>getrusage</code>. High system time points at system calls or page faults; low CPU with high wall time means blocking on I/O, locks or the scheduler.</p>
+          <p>For CPU, sample with <code>perf record -g</code> and read a flame graph to see which call paths are hot. For system calls, <code>strace -c</code> counts them and their time. For locks, <code>perf lock</code> or off-CPU profiling. For memory access, <code>perf stat</code> cache-miss counters. Then change one thing and re-measure.</p>
+          <p>In this project, the design reasoning was per-test system-call and process cost. The old engine did three fork plus exec on every test, each exec redoing dynamic loading and C++ library start-up. Removing exec from the per-test path cut the measured per-test cost from about 0.85 to 0.39 ms on a trivial program. I measured that end to end rather than with a profiler, which is a gap: a <code>perf</code> profile of the fork server would show how the remaining 390 µs splits between fork, page faults, the program and pipe I/O.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s2">Part 4, section 2</a></p>
+      </article>
+
+      <article class="qa" id="p10">
+        <div class="qa-id">P10</div>
+        <h3 class="q">How can you reduce the cost of system calls and data copies on a hot path?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Kernel-crossing costs, zero-copy techniques.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Each system call switches into the kernel and back, and each <code>read</code>/<code>write</code> copies data between user and kernel memory. Ways to cut both:</p>
+          <ul>
+            <li><strong>Do expensive set-up once.</strong> Don't exec per task; keep a process warm and fork, as the fork server does.</li>
+            <li><strong>Batch.</strong> Larger reads and writes, bigger pipe buffers (<code>F_SETPIPE_SZ</code>, 1 MiB here), vectored I/O (<code>writev</code>), <code>io_uring</code> for submitting many operations with few calls.</li>
+            <li><strong>Stay in the kernel.</strong> <code>sendfile</code> and <code>splice</code> move data between descriptors without a trip through user space; the fork server streams each test's output from its memfd to the pipe with <code>sendfile</code>.</li>
+            <li><strong>Avoid blocking wake-ups.</strong> One <code>epoll_wait</code> for many descriptors instead of many blocking reads.</li>
+            <li><strong>Share memory.</strong> For the lowest latency, shared-memory ring buffers avoid system calls on the data path entirely; that's common in trading systems.</li>
+          </ul>
+          <p>What I didn't optimise: the worker copies each generated test once into a request frame shared by the oracle and candidate writes, and the input then passes through a pipe into a memfd. For typical small tests those copies are negligible next to the processes themselves.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s3">Prerequisite 2, section 3</a> · <a href="../explanations/09-part-4-fuzzing-engine.html#s4">Part 4, section 4</a></p>
+      </article>
+
+      <article class="qa" id="p11">
+        <div class="qa-id">P11</div>
+        <h3 class="q">You used separate chaining for the job table and open addressing elsewhere. Why the difference?</h3>
+        <p class="tests"><span class="box-label">Tests</span>Hash-table design trade-offs.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>Separate chaining keeps a linked list per bucket. Entries never move, so a pointer to one stays valid while other entries are inserted or removed. Deletion is easy, and performance degrades gracefully as load grows. The costs are an allocation per entry and pointer chasing, which is poor for the cache.</p>
+          <p>Open addressing stores entries in the array itself and probes for a free slot. It's cache-friendly and allocation-free, but entries move on resize, deletion needs tombstones or backward shifting, and it degrades sharply near full.</p>
+          <p>The job table needs stable pointers: waiter threads hold a pointer to their job for minutes, protected by a reference count, while other jobs are inserted and evicted. So it's chained, with 4,096 buckets. At 1,000 jobs chains average 0.24 entries; at the 100,000-job cap, about 24, and there's no resize.</p>
+          <p>Counting distinct generated inputs needs the opposite: insert-only 64-bit hashes, the table sized up front at twice the test count, no deletion, no pointers kept. So it's open addressing with linear probing.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s2">Part 2, section 2</a></p>
+      </article>
+
+      <article class="qa" id="p12">
+        <div class="qa-id">P12</div>
+        <h3 class="q">Why do competitive programmers write <code>ios::sync_with_stdio(false)</code>, and how does that interact with a judge's time limit?</h3>
+        <p class="tests"><span class="box-label">Tests</span>C++ I/O performance, and what a time limit really measures.</p>
+        <div class="answer">
+          <span class="box-label">Answer</span>
+          <p>By default, C++ streams are synchronised with C stdio so the two can be mixed safely, which makes <code>cin</code> and <code>cout</code> slow on large inputs. <code>sync_with_stdio(false)</code> gives the streams their own buffers, and <code>cin.tie(nullptr)</code> stops <code>cin</code> from flushing <code>cout</code> before every read. Together they can make reading hundreds of thousands of numbers several times faster. <code>endl</code> also forces a flush, so <code>'\n'</code> is faster.</p>
+          <p>For a judge this matters in two ways. I/O is CPU time too, so on large tests a correct algorithm with slow I/O can exceed the limit; that's arguably correct, since real judges time the same way, but the verdict message should say CPU time so the user knows. And unflushed output: if a program is killed on a time limit, anything still in its buffer is lost. That doesn't change the verdict, but the shown output looks truncated.</p>
+          <p>A measured example of I/O cost from the regression suite: a candidate that writes 2,000 unbuffered debug lines to <code>cerr</code> per test used about 1.6 ms of CPU per test, against about 0.13 ms for the same answer without the debug output. It still passed, because stderr is ignored and it stayed within the limit.</p>
+        </div>
+        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s7">Prerequisite 2, section 7</a></p>
+      </article>
+    </section>
+
+  </main>
+  <div class="pager">
+    <a href="03-networking-and-system-design.html"><span class="lbl">Back</span>← 3 · Networking and system design</a>
+    <a class="next" href="05-behavioral.html"><span class="lbl">Next</span>5 · Behavioral →</a>
+  </div>
+</div>
+</body>
+</html>
