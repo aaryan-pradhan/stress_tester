@@ -76,7 +76,7 @@
           <p>It's cheap because of copy-on-write. Parent and child share physical pages marked read-only, and a page is copied only when one of them writes to it. The upfront cost is mostly copying page tables, which grows with how much memory is mapped.</p>
           <p>That's why my fork servers fork after the program is loaded: the libraries are mapped and shared, and a test's child copies only the pages it actually writes. Two practical consequences I had to handle: user-space buffers get copied too, so the fork server avoids stdio (the old engine printed its banner once per ticket because of this), and timers aren't inherited, so the CPU timer is set in the child.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/01-processes-and-files.html#s3">Page 1, section 3</a> · <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Part 4, section 3</a></p>
+        <p class="review">Review: <a href="../explanations/01-processes-and-files.html#s4">Page 1, section 4</a> · <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Page 9, section 3</a></p>
       </article>
 
       <article class="qa" id="o3">
@@ -89,7 +89,7 @@
           <p>In a multi-threaded program, plain fork copies only the calling thread. If another thread held a lock, say inside <code>malloc</code>, the child has a locked lock that nothing will ever release. So between fork and exec the child may only call async-signal-safe functions. <code>posix_spawn</code> avoids the problem.</p>
           <p>My server is multi-threaded, so it only uses <code>posix_spawn</code>, for <code>g++</code> and for starting each fork server. The per-test forks happen inside the fork servers, which are single-threaded user programs that haven't started <code>main</code> yet.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/01-processes-and-files.html#s6">Page 1, section 6</a></p>
+        <p class="review">Review: <a href="../explanations/01-processes-and-files.html#s7">Page 1, section 7</a></p>
       </article>
 
       <article class="qa" id="o4">
@@ -102,7 +102,7 @@
           <p>An orphan is a child whose parent died first. It's re-parented to init, or a subreaper, which reaps it when it exits. An orphan can keep running, which is a leak of a different kind.</p>
           <p>Both showed up in this project. The old engine reaped at most one earlier child per accepted connection, and I saw 5 zombies after 25 tickets. For orphans, the fork server sets <code>PR_SET_PDEATHSIG</code> to SIGKILL, in itself and in every test child, so if the execution side dies, nothing keeps running a submission.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/01-processes-and-files.html#s9">Page 1, section 9</a></p>
+        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s3">Page 2, section 3</a></p>
       </article>
 
       <article class="qa" id="o5">
@@ -115,7 +115,7 @@
           <p>Because a handler can interrupt the program in the middle of <code>malloc</code> or <code>printf</code>, it may only call async-signal-safe functions such as <code>write</code> or <code>_exit</code>, and should usually just set a <code>volatile sig_atomic_t</code> flag. Blocked system calls can fail with <code>EINTR</code> and have to be retried.</p>
           <p>The cleaner patterns avoid handlers entirely: block the signals in all threads and receive them synchronously with <code>sigwait</code> in one thread, or read them from a <code>signalfd</code>. My server blocks SIGINT and SIGTERM before creating any thread, and a dedicated thread calls <code>sigwait</code> and shuts down. It ignores SIGPIPE and uses <code>MSG_NOSIGNAL</code>, so a disconnected client is an error code, not a dead server. And it waits for children with pidfds instead of SIGCHLD handlers.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s5">Page 2, sections 5–6</a></p>
+        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s2">Page 2, sections 2–7</a></p>
       </article>
     </section>
 
@@ -141,7 +141,7 @@
           </div>
           <p>I choose by data size, direction, whether message boundaries matter, and whether I need backpressure. In the project, pipes carry each test between the worker and a fork server, because they're what a spawned child inherits easily and data flows in one direction per pipe. POSIX queues carry fixed-size task records between thread pools, for bounded blocking hand-off. For very high-throughput IPC, as in trading systems, shared-memory ring buffers are the usual answer, because they avoid a system call per message.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s1">Page 2, sections 1–4</a></p>
+        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s1">Page 2, sections 1–6</a></p>
       </article>
 
       <article class="qa" id="o7">
@@ -154,7 +154,7 @@
           <p>A variant bit the original engine: it read one child's output to completion before reading the other's, with a fixed 64 KB buffer, then closed the pipes. Children still writing got SIGPIPE. Correct programs with outputs over about 64 KB were reported as runtime errors, and a wrong answer in a 70 KB output was reported as a crash in the brute force.</p>
           <p>Ways out: read all pipes concurrently with <code>poll</code> or <code>epoll</code>, with non-blocking descriptors and growable buffers. Or avoid pipes for bulk data: my fork servers give each test's child a memfd for stdin and stdout, which never blocks the child, and the worker's epoll loop always drains the pipes to the fork servers.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s2">Page 2, section 2</a></p>
+        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s4">Page 2, section 4</a></p>
       </article>
 
       <article class="qa" id="o8">
@@ -167,7 +167,7 @@
           <p>For a judge, the obvious limit is resident memory, but <code>setrlimit</code> has no enforced RSS limit on Linux. <code>RLIMIT_AS</code> caps the virtual address space, so an oversized allocation fails immediately: <code>new</code> throws <code>std::bad_alloc</code>, which is clean and deterministic. The downsides are that virtual size overstates real use, since thread stacks, libraries and reserved-but-unused areas count, and that the verdict relies on the program printing <code>bad_alloc</code> as it dies.</p>
           <p>The precise tool is a cgroup memory limit, which caps resident memory and counts the kernel's view. That's what I'd use with proper sandboxing. In my regression suite, allocating a billion 64-bit integers under a 256 MiB limit gave a clean memory-limit verdict.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s7">Page 2, section 7</a> · <a href="../explanations/10-part-5-verdicts.html#s3">Part 5, section 3</a></p>
+        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s8">Page 2, section 8</a> · <a href="../explanations/10-part-5-verdicts.html#s3">Page 10, section 3</a></p>
       </article>
     </section>
 
@@ -184,7 +184,7 @@
           <p>In user space the default should be a mutex. Low-latency systems do use spinning, or lock-free structures, on dedicated cores, where waking a thread costs more than spinning.</p>
           <p>In the project: mutexes guard each job's state, a read-write lock guards the map, an atomic counter caps waiter threads (the job of a non-blocking semaphore), and POSIX queues act as blocking bounded buffers, which is the classic semaphore use case.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s3">Page 3, sections 3–7</a></p>
+        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s4">Page 3, sections 4–8</a></p>
       </article>
 
       <article class="qa" id="o10">
@@ -197,7 +197,7 @@
           <p>The practical rule is breaking circular wait with a global lock order: every thread that needs locks A and B takes A first. Others: hold one lock at a time where possible; use <code>trylock</code> and back off; never call unknown code, such as callbacks or I/O, while holding a lock.</p>
           <p>My job table documents its order: the table lock, then a job's mutex, never the reverse. Only eviction holds both. The verdict publisher and the waiters hold only a job's mutex, and a waiter copies the result and <em>unlocks</em> before writing to its socket, so a slow client can never hold a lock.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s3">Page 3, section 3</a></p>
+        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s4">Page 3, section 4</a></p>
       </article>
 
       <article class="qa" id="o11">
@@ -220,7 +220,7 @@ pthread_cond_broadcast(&amp;job-&gt;cv);
 pthread_mutex_unlock(&amp;job-&gt;mu);</code></pre>
           <p>The <code>while</code> handles spurious wake-ups, and the case where another thread changed things again before this one re-acquired the mutex. Checking and waiting under the mutex the publisher also uses prevents the lost wake-up. <code>broadcast</code> rather than <code>signal</code> because several clients can wait on the same ticket; <code>signal</code> fits when any single waiter can handle the event. For timeouts, <code>pthread_cond_timedwait</code> with the condition variable's clock set to <code>CLOCK_MONOTONIC</code>, so a wall-clock adjustment can't make a wait end early or late.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s6">Page 3, section 6</a></p>
+        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s7">Page 3, section 7</a></p>
       </article>
 
       <article class="qa" id="o12">
@@ -237,7 +237,7 @@ pthread_mutex_unlock(&amp;job-&gt;mu);</code></pre>
           <span class="box-label">Be careful</span>
           <p>No benchmark compared the rwlock with a mutex in this project. Don't claim the rwlock "improved throughput".</p>
         </div>
-        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s5">Page 3, section 5</a></p>
+        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s6">Page 3, section 6</a></p>
       </article>
 
       <article class="qa" id="o13">
@@ -250,7 +250,7 @@ pthread_mutex_unlock(&amp;job-&gt;mu);</code></pre>
           <p>For shared counters, an atomic type avoids needing a lock at all. Watch for false sharing: independent counters that share a cache line slow each other down, even though each is correct.</p>
           <p>In the project I had a stress test (300 waiters, 4 publishers, 4 readers, random delays) and a documented lock order, but I didn't run ThreadSanitizer. That's the gap I'd close first.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s5">Part 2, section 5</a></p>
+        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s5">Page 7, section 5</a></p>
       </article>
 
       <article class="qa" id="o14">
@@ -264,7 +264,7 @@ pthread_mutex_unlock(&amp;job-&gt;mu);</code></pre>
           \[ \text{threads} \approx \text{cores} \times \left(1 + \frac{\text{wait time}}{\text{compute time}}\right) \]
           <p>In the project, the execution pool is sized so each job's two CPU-bound processes get about a core each, 2 threads on 4 cores. With two concurrent jobs, throughput went from 2,250 to 4,290 tests per second; with 4 or 8, it stayed near 4,300, and extra jobs waited in the queue instead of slowing the running ones. The LLM pool is I/O-bound, and capped at 32 by API rate limits rather than by cores. In latency-sensitive systems the same reasoning leads to pinning threads to dedicated cores.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s8">Page 3, section 8</a> · <a href="../explanations/08-part-3-worker-pools.html#s5">Part 3, section 5</a></p>
+        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s9">Page 3, section 9</a> · <a href="../explanations/08-part-3-worker-pools.html#s5">Page 8, section 5</a></p>
       </article>
     </section>
 

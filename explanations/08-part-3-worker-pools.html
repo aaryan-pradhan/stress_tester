@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Part 3: Worker Pools · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>8 · Two worker pools · Code Evaluation Server</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <link rel="stylesheet" href="style.css">
@@ -12,165 +12,146 @@
 <script defer src="render.js"></script>
 </head>
 <body>
-<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="offline-note">Formulas are drawn by KaTeX, which loads from the internet. Without a connection they show as raw text.</div>
 <div class="page">
   <header class="masthead">
-    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Part 3 · Worker pools</span></div>
-    <span class="stage-tag">Level 2 · Part 3 of 5</span>
-    <h1 class="title">Two decoupled worker pools</h1>
-    <p class="dek">A 32-thread pool that mostly waits on a remote LLM, and a small pool that does CPU work. Why they're separate, how each thread's loop works, how the LLM call survives failures, why <code>CURLOPT_NOSIGNAL</code> is mandatory, and what the measurements say about isolation.</p>
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">8 · Two worker pools</span></div>
+    <span class="stage-tag">Page 8 of 12 · Layer 3 of 5</span>
+    <h1 class="title">Two separate worker pools</h1>
+    <p class="dek">A 32-thread pool that mostly waits for the LLM, and a small pool that does CPU work: why they are separate, how each thread's loop works, how the LLM request survives failures, and what the measurements show.</p>
+    <p class="defines"><span class="box-label">Defines</span><a href="#t-api-key">API key</a>, <a href="#t-rate-limit">Rate limit</a>, <a href="#t-exponential-backoff">Exponential backoff</a>, <a href="#t-dns">DNS</a>, <a href="#t-callback">Callback</a>, <a href="#t-throughput">Throughput</a>, <a href="#t-stub">Stub</a></p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>signals in threaded programs from <a href="02-ipc-and-signals.html#s5">page 2, section 5</a> · pool sizing and blocking from <a href="03-threads-and-locks.html#s8">page 3, sections 8–9</a> · CPU vs wall time from <a href="02-ipc-and-signals.html#s8">page 2, section 8</a> · queues and references from <a href="07-part-2-state-and-queues.html#s1">Part 2</a>.</div>
-
     <section id="s0">
-      <div class="spec-quote">
-        <span class="box-label">Architecture brief · Decoupled Worker Pools</span>
-        <blockquote>"A 32-thread AI pool manages network-bound Gemini LLM API calls with exponential backoff. A separate CPU-bound execution pool is strictly limited to half the available hardware cores to prevent oversubscription during testing."</blockquote>
-      </div>
-      <p><strong>Why two pools?</strong> An LLM call takes seconds and uses almost no CPU. A test run uses CPU the whole time. In one shared pool, a burst of slow LLM calls would occupy every thread and supplied-oracle jobs would starve. Two pools, each sized for its kind of work, keep a slow network from ever holding up CPU work.</p>
+      <p><strong>Why two <a class="tref" href="03-threads-and-locks.html#t-thread-pool">pools</a>.</strong> An <a class="tref" href="00-the-problem.html#t-llm">LLM</a> request takes seconds and uses almost no <a class="tref" href="01-processes-and-files.html#t-cpu">CPU</a>. Running <a class="tref" href="00-the-problem.html#t-test">tests</a> uses the CPU the whole time. In one shared pool, a burst of slow LLM requests would occupy every <a class="tref" href="03-threads-and-locks.html#t-thread">thread</a>, and <a class="tref" href="05-the-whole-system.html#t-job">jobs</a> with a supplied <a class="tref" href="00-the-problem.html#t-reference">reference</a> would wait for nothing. Two pools, each sized for its kind of work, keep slow LLM replies from ever holding up CPU work.</p>
     </section>
 
     <section id="s1">
       <h2>1. The AI thread's loop</h2>
       <pre class="code"><code>for (;;) {
-    n = mq_receive(s-&gt;q_ai, msg, sizeof msg, NULL);   /* 1. sleep until a task arrives      */
+    n = mq_receive(s-&gt;q_ai, msg, sizeof msg, NULL);   /* 1. block until a task arrives      */
     if (n &lt; 0) { if (errno != EINTR) { log; sleep(1); } continue; }
-    if (n != sizeof(cc_task_t)) continue;              /*    ignore malformed messages        */
+    if (n != sizeof(cc_task_t)) continue;              /*    ignore anything malformed        */
     memcpy(&amp;task, msg, sizeof task);
-    job = cc_jt_acquire(&amp;s-&gt;jobs, task.ticket);        /* 2. find the job, take a reference   */
+    job = cc_jt_acquire(&amp;s-&gt;jobs, task.ticket);        /* 2. find the job; its count goes up by 1 */
     if (!job) continue;
     cc_jt_set_state(job, ST_GENERATING);
     if (generate_reference(dir, err, sizeof err) != 0) {                /* 3. ask the LLM   */
         cc_jt_publish(job, ST_LLM_ERROR, ...);  cc_discard_ticket_dir(task.ticket);
     } else {
-        cc_jt_set_state(job, ST_QUEUED);                                 /* 4. hand on       */
+        cc_jt_set_state(job, ST_QUEUED);                                 /* 4. hand it on    */
         task.flags |= CC_TASK_HAS_REFERENCE;
         while (mq_send(s-&gt;q_exec, &amp;task, sizeof task, 0) != 0 &amp;&amp; errno == EINTR) {}
     }
-    cc_jt_release(job);                                                  /* 5. drop the ref  */
+    cc_jt_release(job);                                                  /* 5. count goes down by 1 */
 }</code></pre>
       <ol>
-        <li><strong>Sleep in the kernel.</strong> <code>mq_receive</code> blocks with zero CPU until a task arrives. <code>EINTR</code> just loops. A real error is logged and retried after 1 s, so a persistent fault can't become a busy loop.</li>
-        <li><strong>Take a reference.</strong> The LLM call can take minutes. The reference guarantees the job can't be freed meanwhile (Part 2, section 5).</li>
-        <li><strong>Generate</strong> <code>oracle.cpp</code> and <code>gen.cpp</code> into the ticket directory (section 2). On failure, publish <code>LLM_ERROR</code> with the reason and delete the directory.</li>
-        <li><strong>Hand on</strong> with a <em>blocking</em> send. If the execution queue is full, this thread sleeps here. That's the backpressure from Part 2.</li>
-        <li><strong>Release</strong> the reference.</li>
+        <li><a class="tref" href="02-ipc-and-signals.html#t-block">Block</a> in the <a class="tref" href="01-processes-and-files.html#t-kernel">kernel</a> until a <a class="tref" href="05-the-whole-system.html#t-task">task</a> arrives. <a class="tref" href="02-ipc-and-signals.html#t-eintr">EINTR</a> just loops. A real error is logged and retried after 1 s, so a lasting fault can't turn into a loop that spins.</li>
+        <li>Find the job and add 1 to its <a class="tref" href="03-threads-and-locks.html#t-reference-count">reference count</a>. The LLM request can take minutes; while the count is above 0 the job can't be <a class="tref" href="06-part-1-network-ingestion.html#t-eviction">evicted</a>.</li>
+        <li>Write <code>oracle.cpp</code> and <code>gen.cpp</code> into the <a class="tref" href="05-the-whole-system.html#t-ticket">ticket</a>'s <a class="tref" href="00-the-problem.html#t-directory">directory</a> (section 2). On failure, publish <code>LLM_ERROR</code> with the reason and delete the directory.</li>
+        <li>Put the task into the execution <a class="tref" href="02-ipc-and-signals.html#t-message-queue">queue</a> with a blocking send. If that queue is full, this thread blocks here: the <a class="tref" href="02-ipc-and-signals.html#t-backpressure">backpressure</a> from page 7.</li>
+        <li>Subtract 1 from the reference count.</li>
       </ol>
-      <p>Thirty-two is a cap, not a calculation. The sizing rule would allow thousands of threads for a task that waits seconds and computes milliseconds, but each thread is one concurrent API call, and LLM APIs rate-limit. <code>CC_AI_THREADS</code> changes it.</p>
+      <p>32 is a cap, not a calculation. The sizing rule from page 3 would allow thousands of threads, but each thread is one LLM request in progress, and the LLM's provider limits how many you may send. <code>CC_AI_THREADS</code> changes it.</p>
     </section>
 
     <section id="s2">
-      <h2>2. One LLM call, with retries</h2>
-      <p><code>generate_reference</code> reads <code>problem.txt</code>, fills the prompt (<code>PROMPT_FMT</code>), and calls <code>gemini_once</code> up to 3 times:</p>
-      <pre class="code"><code>int rc = 1;                                            /* 1 = retryable failure */
+      <h2>2. One LLM request, with retries</h2>
+      <p class="def"><dfn id="t-api-key" data-also="API keys">API key</dfn> A secret string that identifies who is calling a paid <a class="tref" href="04-network-and-event-loops.html#t-api">API</a>. This <a class="tref" href="00-the-problem.html#t-server">server</a> reads it from the <a class="tref" href="01-processes-and-files.html#t-environment-variable">environment variable</a> <code>GEMINI_API_KEY</code> and sends it in a request header, never in the path.</p>
+      <p class="def"><dfn id="t-rate-limit" data-also="rate limits|rate-limit">Rate limit</dfn> A cap a server puts on how many requests one <a class="tref" href="00-the-problem.html#t-client">client</a> may send per minute. Going over it gets <a class="tref" href="04-network-and-event-loops.html#t-http">HTTP</a> status 429, "too many requests".</p>
+      <p><strong>Which failures to retry.</strong> Sending a failed request again is worth it only for failures that may go away by themselves: a <a class="tref" href="04-network-and-event-loops.html#t-network">network</a> error, 429, or 5xx. A wrong API key or a malformed request fails the same way every time.</p>
+      <p class="def"><dfn id="t-exponential-backoff" data-also="backoff">Exponential backoff</dfn> Waiting longer before each retry, doubling the wait each time, so a struggling service gets more time to recover instead of more requests.</p>
+      <pre class="code"><code>int rc = 1;                                            /* 1 means "worth retrying" */
 for (int attempt = 1; attempt &lt;= MAX_ATTEMPTS &amp;&amp; rc == 1; attempt++) {
     rc = gemini_once(key, model, prompt, &amp;text, err, errn);
     if (rc == 1 &amp;&amp; attempt &lt; MAX_ATTEMPTS)
-        sleep_ms(1000L &lt;&lt; (attempt - 1));               /* 1 s, then 2 s        */
+        sleep_ms(1000L &lt;&lt; (attempt - 1));               /* 1 s, then 2 s           */
 }</code></pre>
-      <p><code>1000L &lt;&lt; (attempt − 1)</code> doubles the wait each time: \(1000 \times 2^{0} = 1\) s, then \(1000 \times 2^{1} = 2\) s. That's <em class="term">exponential backoff</em>: a struggling service gets more breathing room after each failure instead of being hammered.</p>
+      <p><code>generate_reference</code> reads <code>problem.txt</code>, puts it into the <a class="tref" href="00-the-problem.html#t-prompt">prompt</a>, and calls <code>gemini_once</code> up to 3 times. <code>1000L &lt;&lt; (attempt - 1)</code> is \(1000 \times 2^{\text{attempt}-1}\) ms: 1 s, then 2 s.</p>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Setting</th><th>Value</th><th>Why</th></tr></thead>
         <tbody>
-          <tr><td>Model</td><td><code>gemini-2.5-flash</code> (<code>CC_GEMINI_MODEL</code>)</td><td>the original code named a model version that has since been retired; now configurable</td></tr>
-          <tr><td>Request</td><td>JSON built with cJSON, temperature 0.2, key in an <code>x-goog-api-key</code> header</td><td>low temperature for steadier code; key not in the URL</td></tr>
-          <tr><td>Timeout</td><td>120 s per attempt (<code>CC_LLM_TIMEOUT_S</code>)</td><td>long generations are normal; unbounded waits aren't</td></tr>
-          <tr><td>Retry on</td><td>network errors, HTTP 429, HTTP 5xx</td><td>transient. A bad key or bad request won't fix itself, so it fails at once</td></tr>
-          <tr><td>Response cap</td><td>4 MiB (<code>MAX_RESPONSE</code>)</td><td>section 4</td></tr>
+          <tr><td>Model</td><td><code>gemini-2.5-flash</code> (<code>CC_GEMINI_MODEL</code>)</td><td>the original code named a model version that has since been withdrawn; now it is a setting</td></tr>
+          <tr><td>Request</td><td><a class="tref" href="04-network-and-event-loops.html#t-json">JSON</a> built with cJSON; <em>temperature</em> 0.2</td><td>temperature controls how varied the LLM's replies are; low gives steadier code</td></tr>
+          <tr><td>Timeout</td><td>120 s per attempt (<code>CC_LLM_TIMEOUT_S</code>)</td><td>long replies are normal; waiting forever isn't</td></tr>
+          <tr><td>Retry on</td><td>network errors, 429, 5xx</td><td>they may pass by themselves</td></tr>
+          <tr><td>Reply size cap</td><td>4 <a class="tref" href="00-the-problem.html#t-kib">MiB</a></td><td>section 4</td></tr>
         </tbody>
       </table></div>
-      <p>From the reply, <code>gemini_once</code> joins the text parts of the first candidate. <code>extract_section</code> then cuts out the code between <code>[[ORACLE]]</code> and <code>[[GENERATOR]]</code>, dropping Markdown <code>```</code> fence lines. A reply is rejected unless both sections contain <code>main</code>.</p>
-      <div class="worked">
-        <span class="box-label">Worked example · the worst case for one job</span>
-        <p>Three attempts that each time out: \(3 \times 120 + 1 + 2 = 363\) s holding one AI thread. With all 32 threads stuck that way, AI throughput drops to \(32 / 363 \approx 0.09\) jobs per second, yet execution throughput is untouched, because no execution thread is involved.</p>
+      <p>From the reply, <code>extract_section</code> cuts out the code between the markers <code>[[ORACLE]]</code> and <code>[[GENERATOR]]</code> that the prompt asked for, dropping the <code>```</code> lines LLMs put around code. A reply is rejected unless both parts contain <code>main</code>.</p>
+      <div class="worked"><span class="box-label">Worked example · the worst case for one job</span>
+        <p>Three attempts that each time out: \(3 \times 120 + 1 + 2 = 363\) s holding one <a class="tref" href="05-the-whole-system.html#t-ai-pool">AI thread</a>. With all 32 stuck like that, the AI pool finishes \(32 / 363 \approx 0.09\) jobs per second. The <a class="tref" href="05-the-whole-system.html#t-execution-pool">execution pool</a> is untouched, because none of its threads is involved.</p>
       </div>
-      <div class="callout fix">
-        <span class="box-label">Bug found · retries configured but never used in the original</span>
-        <p>The original <code>stress_api.js</code> queued each BullMQ job with <code>attempts: 5</code> and exponential backoff. But the worker caught every error and saved it as the result, so it never threw, and BullMQ never saw a failure to retry.</p>
-      </div>
+      <div class="callout fix"><span class="box-label">Bug found · retries set up but never used in the original version</span><p>The original queued each job with "5 attempts, exponential backoff". But its <a class="tref" href="03-threads-and-locks.html#t-worker">worker</a> caught every error and saved it as the job's result, so no failure ever reached the queue, and nothing was ever retried.</p></div>
     </section>
 
     <section id="s3">
-      <h2>3. Why CURLOPT_NOSIGNAL is mandatory</h2>
-      <p>Before connecting to <code>generativelanguage.googleapis.com</code>, libcurl must turn the name into an IP address: a DNS lookup. The standard C function for that, <code>getaddrinfo</code>, blocks and has <strong>no timeout parameter</strong>. If the DNS server never answers, the thread waits indefinitely.</p>
-      <p>To still honour <code>CURLOPT_TIMEOUT</code>, a libcurl built with the plain synchronous resolver uses an old single-threaded trick. It calls <code>alarm()</code> before <code>getaddrinfo</code>, and when SIGALRM fires, its handler <code>siglongjmp</code>s out of the stuck lookup.</p>
-      <p>In a multi-threaded process that breaks, for the reason from page 2, section 5: <strong>a process-directed signal is delivered to any thread that hasn't blocked it</strong>. SIGALRM can land on an execution thread in the middle of its epoll loop. Either the handler jumps onto the wrong thread's stack (corrupting it), or, if no handler is installed at that moment, SIGALRM's default action terminates the whole server. The shell prints just "Alarm clock".</p>
-      <p><code>curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L)</code> forbids libcurl from using signals at all. The consequence depends on how libcurl was built:</p>
+      <h2>3. Why libcurl must be told not to use signals</h2>
+      <p class="def"><dfn id="t-dns">DNS</dfn> Domain Name System: how a name such as <code>generativelanguage.googleapis.com</code> is turned into an <a class="tref" href="04-network-and-event-loops.html#t-ip-address">IP address</a>, by asking other servers over the network.</p>
+      <p>The standard C function for a DNS lookup, <code>getaddrinfo</code>, blocks and has no timeout. If the DNS server never answers, the calling thread waits indefinitely.</p>
+      <p>To still enforce its timeout, a <a class="tref" href="06-part-1-network-ingestion.html#t-libcurl">libcurl</a> built in the simplest way uses an old single-thread method: it sets an alarm (<code>alarm()</code> sends SIGALRM after a number of seconds) before the lookup, and its <a class="tref" href="02-ipc-and-signals.html#t-signal-handler">signal handler</a> jumps out of the stuck lookup when SIGALRM arrives.</p>
+      <p>With many threads that breaks, for the reason on page 3: a <a class="tref" href="02-ipc-and-signals.html#t-signal">signal</a> sent to the <a class="tref" href="01-processes-and-files.html#t-process">process</a> goes to any one thread. SIGALRM can land on an execution thread in the middle of its <a class="tref" href="04-network-and-event-loops.html#t-event-loop">event loop</a>. Either the handler jumps into the wrong thread's <a class="tref" href="03-threads-and-locks.html#t-stack">stack</a>, corrupting it, or, if no handler is set at that moment, SIGALRM's <a class="tref" href="02-ipc-and-signals.html#t-default-action">default action</a> ends the whole server.</p>
+      <p><code>curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L)</code> forbids libcurl from using signals at all. What that does to DNS timeouts depends on how libcurl was built:</p>
       <ul>
-        <li><strong>Threaded or c-ares resolver</strong> (Debian's <code>libcurl4-openssl</code>, used in the Dockerfile, has the threaded one): DNS runs on a helper thread and libcurl waits with <code>poll</code>, so the timeout still works with no signals.</li>
-        <li><strong>Synchronous resolver</strong>: the DNS phase simply can't be timed out any more. A hung DNS server hangs that one AI thread, but never kills the process.</li>
+        <li>built with a <strong>DNS thread</strong> (Debian's <code>libcurl4-openssl</code>, used here, is): the lookup runs on a helper thread and libcurl waits with <code>poll()</code>, so the timeout still works;</li>
+        <li>built without one: the lookup simply can't be timed out. A stuck DNS server blocks that one AI thread, but never ends the process.</li>
       </ul>
-      <p>The connection and transfer after DNS use non-blocking sockets and <code>poll</code>, so their timeouts never needed signals. libcurl's documentation says to set <code>CURLOPT_NOSIGNAL</code> in every multi-threaded program.</p>
-      <div class="callout impl">
-        <span class="box-label">Correction to the study notes</span>
-        <p>The notes say setting <code>NOSIGNAL</code> makes libcurl "spawn a hidden background thread for DNS". Whether a DNS thread exists is decided when libcurl is <em>built</em> (the threaded resolver), not by this option. The option only forbids signals.</p>
-      </div>
+      <p>After DNS, libcurl's <a class="tref" href="04-network-and-event-loops.html#t-connection">connection</a> and transfer use <a class="tref" href="04-network-and-event-loops.html#t-non-blocking">non-blocking</a> <a class="tref" href="04-network-and-event-loops.html#t-socket">sockets</a> and <code>poll()</code>, so their timeouts never needed signals. libcurl's own documentation says to set <code>CURLOPT_NOSIGNAL</code> in every <a class="tref" href="00-the-problem.html#t-program">program</a> with more than one thread.</p>
     </section>
 
     <section id="s4">
-      <h2>4. Never trust the upstream: the 4 MiB response cap</h2>
-      <p>libcurl hands the response to a callback in chunks as it arrives. <code>on_body</code> appends each chunk to a growing buffer, but first checks the total:</p>
+      <h2>4. Never trust the other side: the 4 MiB reply cap</h2>
+      <p class="def"><dfn id="t-callback" data-also="callbacks">Callback</dfn> A function you give to a library so the library can call it later. libcurl calls a <em>write callback</em> with each piece of the reply as it arrives.</p>
       <pre class="code"><code>static size_t on_body(char *ptr, size_t size, size_t nmemb, void *ud) {
     mem_t *m = ud;
     size_t n = size * nmemb;
-    if (m-&gt;len + n &gt; MAX_RESPONSE) return 0;     /* over 4 MiB: abort the transfer */
+    if (m-&gt;len + n &gt; MAX_RESPONSE) return 0;     /* over 4 MiB: stop the transfer */
     char *nd = realloc(m-&gt;data, m-&gt;len + n + 1);
     if (!nd) return 0;
     memcpy(nd + m-&gt;len, ptr, n); m-&gt;data = nd; m-&gt;len += n; m-&gt;data[m-&gt;len] = '\0';
     return n;                                     /* "I took all n bytes" */
 }</code></pre>
-      <p>A write callback must return the number of bytes it accepted. Returning anything else (here 0) tells libcurl to abort: it stops reading, closes the connection and returns an error. However broken or malicious the reply, one AI thread's buffer never exceeds 4 MiB. Thirty-two threads can't exceed 128 MiB together.</p>
+      <p>The callback must return how many <a class="tref" href="00-the-problem.html#t-byte">bytes</a> it accepted. Returning anything else (here 0) tells libcurl to stop: it closes the connection and reports an error. However large or broken the reply, one AI thread's <a class="tref" href="01-processes-and-files.html#t-buffer">buffer</a> never passes 4 MiB, and 32 threads never pass 128 MiB together.</p>
     </section>
 
     <section id="s5">
       <h2>5. The execution pool: cores ÷ 2</h2>
-      <p>Each execution thread runs <code>cc_exec_worker</code> in <code>src/engine.c</code>: the same <code>mq_receive</code> loop as the AI thread, on <code>/ccs_exec_tasks</code>, then <code>run_job</code> for the whole job (Part 4), then block again. One thread, one job at a time.</p>
-      <p>The default is \(\max(1, \lfloor\text{cores}/2\rfloor)\) because each job keeps the oracle and the candidate running <em>at the same time</em>. One execution thread therefore keeps about two CPU-bound processes busy, and half the cores in threads means about one busy process per core.</p>
-      <div class="worked">
-        <span class="box-label">Worked example · when oversubscription turns into wrong verdicts</span>
-        <p>Time limits are judged on CPU time, but each test also has a wall-clock backstop of \(2 \times \text{TL} + 200\) ms (2,200 ms at a 1,000 ms limit) for programs that sleep. A correct candidate needs 900 ms of CPU.</p>
-        <p><strong>2 threads on 4 cores</strong> (4 busy processes): about a full core each, ~900 ms wall. Passes.</p>
-        <p><strong>4 threads on 4 cores</strong> (8 busy processes): about 0.5 core each, so ~1,800 ms wall. Still under 2,200 ms, but only just.</p>
-        <p><strong>6 threads on 4 cores</strong> (12 busy processes): about 1/3 core each, so ~2,700 ms wall. The backstop kills it and reports TIME_LIMIT <em>for a correct program</em>.</p>
-        <p>These are estimates from the contention rule. Only the 2-thread configuration was benchmarked.</p>
+      <p>Each execution thread runs <code>cc_exec_worker</code> in <code>src/engine.c</code>: the same <code>mq_receive</code> loop on the execution queue, then <code>run_job</code> for the whole job (page 9), then block again. One thread, one job at a time.</p>
+      <p>The default is \(\max(1, \lfloor \text{<a class="tref" href="01-processes-and-files.html#t-core">cores</a>} / 2 \rfloor)\) because each job runs the <a class="tref" href="00-the-problem.html#t-oracle">oracle</a> and the <a class="tref" href="00-the-problem.html#t-candidate">candidate</a> at the same time. One execution thread keeps about two <a class="tref" href="03-threads-and-locks.html#t-cpu-bound">CPU-bound</a> processes busy, so half as many threads as cores gives about one busy process per core.</p>
+      <div class="worked"><span class="box-label">Worked example · when too many threads cause wrong <a class="tref" href="00-the-problem.html#t-verdict">verdicts</a></span>
+        <p>The <a class="tref" href="00-the-problem.html#t-time-limit">time limit</a> is judged on <a class="tref" href="02-ipc-and-signals.html#t-cpu-time">CPU time</a>, but each test also has a wall-time backstop of \(2 \times \text{limit} + 200\) ms (2,200 ms at 1,000 ms). A correct candidate needs 900 ms of CPU time.</p>
+        <p>2 threads on 4 cores (4 busy processes): about a whole core each, about 900 ms of <a class="tref" href="02-ipc-and-signals.html#t-wall-time">wall time</a>. Passes.</p>
+        <p>4 threads on 4 cores (8 busy processes): about half a core each, about 1,800 ms. Passes, just.</p>
+        <p>6 threads on 4 cores (12 busy processes): about a third of a core each, about 2,700 ms. The backstop sends SIGKILL and the verdict is <code>TIME_LIMIT</code> for a correct program.</p>
+        <p>These are estimates from the rule on page 2. Only 2 threads were measured.</p>
       </div>
-      <div class="callout result">
-        <span class="box-label">Result · N simultaneous 10,000-test a+b jobs, 2 execution threads</span>
-        <p>1 job 4.44 s wall · 2 jobs 4.66 s · 4 jobs 9.28 s · 8 jobs 18.40 s. All ACCEPTED. Each job's own execution time stayed between 3,980 and 4,180 ms. With 8 jobs, completions came in pairs at 4.6, 9.2, 13.8 and 18.4 s. Overall throughput: 2,250 tests/s with one job, 4,290–4,349 tests/s with two or more.</p>
-      </div>
-      <p><strong>What this supports:</strong> going from 1 to 2 running jobs nearly doubled throughput (\(4{,}290 / 2{,}250 \approx 1.9\times\)) without slowing either job. Beyond two, extra work waits in the queue instead of competing for CPU, so each job's execution time stays flat and latency grows in steps of one job. <strong>What it doesn't:</strong> whether 3 or 4 threads would give more throughput on this machine. That wasn't measured.</p>
+      <p class="def"><dfn id="t-throughput">Throughput</dfn> How much work is finished per second, here tests per second across all jobs.</p>
+      <div class="callout result"><span class="box-label">Result · N 10,000-test jobs submitted at once, 2 execution threads</span><p>1 job: 4.44 s · 2 jobs: 4.66 s · 4 jobs: 9.28 s · 8 jobs: 18.40 s, all <code>ACCEPTED</code>. Each job's own test time stayed between 3,980 and 4,180 ms. With 8 jobs, they finished in pairs at 4.6, 9.2, 13.8 and 18.4 s. Tests per second overall: 2,250 with one job, 4,290–4,349 with two or more.</p></div>
+      <p>What this supports: going from 1 to 2 jobs at once nearly doubled throughput (\(4{,}290 / 2{,}250 \approx 1.9\)) without slowing either job. Beyond two, extra jobs wait in the queue instead of competing for cores, so each job's own time stays flat and waiting grows one job at a time. What it doesn't: whether 3 or 4 threads would do better on this machine. That wasn't measured.</p>
     </section>
 
     <section id="s6">
-      <h2>6. Does LLM latency leak into execution?</h2>
-      <p>The claim to test: a job that doesn't need the LLM runs just as fast while the AI pool is full of slow calls. <code>bench/bench.py --mode isolation</code> starts the server with the stub LLM set to a 5,000 ms delay. It times three 2,000-test jobs with supplied oracles, submits 24 jobs that need the LLM (so 24 of the 32 AI threads sleep for 5 s), and immediately times three more supplied-oracle jobs.</p>
-      <div class="callout result">
-        <span class="box-label">Result · server-side time for a 2,000-test job</span>
-        <p>Baseline: 1,241 / 1,246 / 1,239 ms · during 24 in-flight LLM calls: 1,254 / 1,250 / 1,255 ms · <code>queued_ms</code> 0 in all six · the 24 LLM jobs all finished ACCEPTED, 21.3 s after submission.</p>
-      </div>
-      <p><strong>What this supports:</strong> while LLM calls were in flight, a supplied-oracle job's time changed by about 1% (within run-to-run noise) and it never waited in a queue. Two design choices cause that: separate pools, and routing supplied-oracle jobs past the AI queue. <strong>What it doesn't:</strong> the LLM calls were sleeps, not real HTTPS. And once those 24 jobs finish generating they enter the same execution queue, so a supplied-oracle job submitted a few seconds later would wait behind them. Isolation covers LLM <em>latency</em>, not the CPU cost of the jobs that follow.</p>
-      <div class="callout impl">
-        <span class="box-label">Be careful · the real LLM path hasn't been exercised</span>
-        <p>No Gemini API key was available, so every test and benchmark used the offline stub: <code>CC_LLM_STUB_DIR</code> copies a fixed <code>oracle.cpp</code> and <code>gen.cpp</code> after sleeping <code>CC_LLM_STUB_DELAY_MS</code>. The request building, response parsing and section extraction compile, but haven't run against the live API. Say "implemented and tested with a simulated LLM", and run one real request before claiming more.</p>
-      </div>
+      <h2>6. Do slow LLM requests slow down other jobs?</h2>
+      <p class="def"><dfn id="t-stub" data-also="stubs">Stub</dfn> A simple stand-in used for testing in place of a real service. Here, when <code>CC_LLM_STUB_DIR</code> is set, the AI thread waits <code>CC_LLM_STUB_DELAY_MS</code> and then copies a fixed <code>oracle.cpp</code> and <code>gen.cpp</code> instead of asking the LLM.</p>
+      <p>The claim to test: a job that doesn't need the LLM runs just as fast while the AI pool is full of slow requests. <code>bench/bench.py --mode isolation</code> starts the server with a stub that waits 5,000 ms. It times three 2,000-test jobs with supplied references, submits 24 jobs that need the LLM (so 24 of the 32 AI threads wait 5 s), and at once times three more supplied-reference jobs.</p>
+      <div class="callout result"><span class="box-label">Result · server-side time of a 2,000-test job</span><p>Alone: 1,241 / 1,246 / 1,239 ms · during 24 stub LLM requests: 1,254 / 1,250 / 1,255 ms · time spent waiting in a queue: 0 ms in all six · the 24 LLM jobs all finished <code>ACCEPTED</code>, 21.3 s after <a class="tref" href="05-the-whole-system.html#t-submission">submission</a>.</p></div>
+      <p>What this supports: while LLM requests were in progress, a supplied-reference job's time changed by about 1% (within normal variation) and it never waited in a queue. Two choices cause that: separate pools, and sending supplied-reference jobs past the AI queue. What it doesn't: the LLM requests were stubs, not real network traffic. And once those 24 jobs have their references, they join the same execution queue, so a job submitted a few seconds later would wait behind them.</p>
+      <div class="callout impl"><span class="box-label">Be careful · the real LLM path hasn't been run</span><p>No Gemini API key was available, so every test and measurement used the stub. The code that builds the request, reads the reply and cuts out the programs <a class="tref" href="00-the-problem.html#t-compiler">compiles</a>, but hasn't run against the real service. Say "implemented and tested with a simulated LLM", and run one real request before claiming more.</p></div>
     </section>
 
-    <section id="check">
+    <section>
       <h2>Check yourself</h2>
-      <details class="q"><summary>Why not one shared pool for LLM calls and test runs?</summary><p>Slow LLM calls would occupy every thread and starve CPU work. Separate pools, each sized for its workload, keep network latency from reaching execution.</p></details>
-      <details class="q"><summary>Which failures are retried, and why not all of them?</summary><p>Network errors, 429 and 5xx: they're transient. A 400 or a bad key fails the same way every time, so retrying only wastes time.</p></details>
-      <details class="q"><summary>In a multi-threaded server, what can go wrong if libcurl uses alarm() for DNS timeouts?</summary><p>SIGALRM can be delivered to any thread. It can interrupt or corrupt an unrelated thread, or, with the default action, kill the whole process.</p></details>
-      <details class="q"><summary>What does returning 0 from a libcurl write callback do?</summary><p>It signals an error ("I didn't take these bytes"), so libcurl aborts the transfer. That's how the 4 MiB cap is enforced.</p></details>
-      <details class="q"><summary>Why is the execution pool half the cores, not all of them?</summary><p>Each job runs oracle and candidate at the same time, so one thread keeps two CPU-bound processes busy. More threads would share cores, slow each test's wall time, and could trip the wall-clock backstop on correct programs.</p></details>
+      <details class="q"><summary>Why not one shared pool for LLM requests and test runs?</summary><p>Slow LLM requests would occupy every thread and hold up CPU work. Separate pools keep LLM delays out of execution.</p></details>
+      <details class="q"><summary>Which failures are retried, and why not all of them?</summary><p>Network errors, 429 and 5xx, which may pass by themselves. A wrong key or malformed request fails the same way every time.</p></details>
+      <details class="q"><summary>With many threads, what can go wrong if libcurl uses <code>alarm()</code> for DNS timeouts?</summary><p>SIGALRM can go to any thread: it can corrupt an unrelated thread's stack or, with the default action, end the whole server.</p></details>
+      <details class="q"><summary>What does returning 0 from a libcurl write callback do?</summary><p>It says "I didn't take these bytes", so libcurl stops the transfer. That is how the 4 MiB cap works.</p></details>
+      <details class="q"><summary>Why half the cores and not all of them?</summary><p>Each job runs two CPU-bound processes at once. More threads would share cores, stretch each test's wall time, and could trip the backstop on correct programs.</p></details>
     </section>
-
-    <div class="recap"><span class="box-label">Carried forward</span>two pools because latency and CPU work don't mix · AI loop: receive → acquire → GENERATING → LLM → QUEUED + blocking send, or LLM_ERROR → release · 3 attempts, 1 s/2 s backoff on network/429/5xx, 120 s timeout · NOSIGNAL: process signals hit random threads; the resolver type decides DNS timeouts · 4 MiB cap via the write callback · execution pool = cores ÷ 2; oversubscription can trip the 2×TL+200 ms backstop · concurrency 1/2/4/8 jobs, ~1.9× at 2 · isolation +1% during 24 simulated calls; LLM path only stub-tested.</div>
   </main>
   <div class="pager">
-    <a href="07-part-2-state-and-queues.html"><span class="lbl">Back</span>← Part 2 · State and queues</a>
-    <a class="next" href="09-part-4-fuzzing-engine.html"><span class="lbl">Next</span>Part 4 · Fuzzing engine →</a>
+    <a href="07-part-2-state-and-queues.html"><span class="lbl">Back</span>← 7 · Queues and the job table</a>
+    <a class="next" href="09-part-4-fuzzing-engine.html"><span class="lbl">Next</span>9 · The test engine →</a>
   </div>
 </div>
 </body>

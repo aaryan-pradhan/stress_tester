@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>5 · The whole system · Code Evaluation Server</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">5 · The whole system</span></div>
+    <span class="stage-tag">Page 5 of 12</span>
+    <h1 class="title">The whole system, in one pass</h1>
+    <p class="dek">The project's own words, then one submission followed from the client to the verdict, using only terms from pages 0–4. Pages 6–10 then go through each step in the real code.</p>
+    <p class="defines"><span class="box-label">Defines</span><a href="#t-submission">Submission</a>, <a href="#t-ticket">Ticket</a>, <a href="#t-job">Job</a>, <a href="#t-job-table">Job table</a>, <a href="#t-task">Task</a>, <a href="#t-master-thread">Master thread</a>, <a href="#t-waiter">Waiter</a>, <a href="#t-ai-pool">AI pool</a>, <a href="#t-execution-pool">Execution pool</a>, <a href="#t-fork-server">Fork server</a>, <a href="#t-verdict-publisher">Verdict publisher</a>, <a href="#t-virtual-machine">Virtual machine</a>, <a href="#t-container">Container</a>, <a href="#t-docker">Docker</a>, <a href="#t-sandbox">Sandbox</a></p>
+  </header>
+  <main>
+
+    <section id="s1">
+      <h2>1. The project's words</h2>
+      <p class="def"><dfn id="t-submission" data-also="submissions">Submission</dfn> One <a class="tref" href="04-network-and-event-loops.html#t-http-request">HTTP request</a> <code>POST /api/submit</code> whose <a class="tref" href="04-network-and-event-loops.html#t-json">JSON</a> body holds a <a class="tref" href="00-the-problem.html#t-candidate">candidate</a> and either a <a class="tref" href="00-the-problem.html#t-reference">reference</a> or a <a class="tref" href="00-the-problem.html#t-problem-statement">problem statement</a>.</p>
+      <p class="def"><dfn id="t-ticket" data-also="tickets">Ticket</dfn> A random 36-character name the <a class="tref" href="00-the-problem.html#t-server">server</a> gives one submission, such as <code>f47ac10b-58cc-4372-a567-0e02b2c3d479</code>. It is also the name of the <a class="tref" href="00-the-problem.html#t-directory">directory</a> holding that submission's <a class="tref" href="00-the-problem.html#t-file">files</a>, and the key the server uses to look the submission up.</p>
+      <p class="def"><dfn id="t-job" data-also="jobs">Job</dfn> The server's in-memory record of one ticket: its current state (such as <code>QUEUED</code> or <code>RUNNING</code>), how many <a class="tref" href="00-the-problem.html#t-test">tests</a> have run, and, at the end, the <a class="tref" href="00-the-problem.html#t-verdict">verdict</a> and details.</p>
+      <p class="def"><dfn id="t-job-table">Job table</dfn> The server's collection of all jobs, looked up by ticket. Many <a class="tref" href="03-threads-and-locks.html#t-thread">threads</a> use it at once, so it is protected by <a class="tref" href="03-threads-and-locks.html#t-lock">locks</a> (page 7).</p>
+      <p class="def"><dfn id="t-task" data-also="tasks">Task</dfn> The fixed 80-byte <a class="tref" href="02-ipc-and-signals.html#t-message">message</a> that travels through a <a class="tref" href="02-ipc-and-signals.html#t-message-queue">message queue</a> for one job: the ticket, the limits and the <a class="tref" href="00-the-problem.html#t-seed">seed</a>. It never contains <a class="tref" href="00-the-problem.html#t-source-code">source code</a>; the code is on <a class="tref" href="00-the-problem.html#t-disk">disk</a> in the ticket's directory.</p>
+      <p class="def"><dfn id="t-master-thread">Master thread</dfn> The server's first thread. It accepts every <a class="tref" href="04-network-and-event-loops.html#t-connection">connection</a>, reads the HTTP request, checks it, and hands the work on. It never waits for a verdict.</p>
+      <p class="def"><dfn id="t-waiter" data-also="waiters|waiter thread|waiter threads">Waiter</dfn> A thread that holds one <a class="tref" href="00-the-problem.html#t-client">client</a>'s connection and <a class="tref" href="02-ipc-and-signals.html#t-block">blocks</a> on that job's <a class="tref" href="03-threads-and-locks.html#t-condition-variable">condition variable</a> until the verdict exists, then sends it to the client. A waiter does no work on the job itself.</p>
+      <p class="def"><dfn id="t-ai-pool" data-also="AI thread|AI threads|AI pool">AI pool</dfn> A <a class="tref" href="03-threads-and-locks.html#t-thread-pool">thread pool</a> of 32 <a class="tref" href="03-threads-and-locks.html#t-worker">workers</a> that ask the <a class="tref" href="00-the-problem.html#t-llm">LLM</a> to write the reference. Their work is <a class="tref" href="03-threads-and-locks.html#t-io-bound">I/O-bound</a>. ("AI" because an LLM is a kind of artificial intelligence.)</p>
+      <p class="def"><dfn id="t-execution-pool" data-also="execution thread|execution threads|execution worker|execution workers">Execution pool</dfn> A thread pool of (<a class="tref" href="01-processes-and-files.html#t-core">cores</a> ÷ 2) workers that <a class="tref" href="00-the-problem.html#t-compiler">compile</a> and run the tests. Their work is <a class="tref" href="03-threads-and-locks.html#t-cpu-bound">CPU-bound</a>. Each execution thread handles one job at a time.</p>
+      <p class="def"><dfn id="t-fork-server" data-also="fork servers">Fork server</dfn> A test <a class="tref" href="00-the-problem.html#t-program">program</a> (the <a class="tref" href="00-the-problem.html#t-generator">generator</a>, the <a class="tref" href="00-the-problem.html#t-oracle">oracle</a> or the candidate) started once per job, with <a class="tref" href="01-processes-and-files.html#t-ld-preload">LD_PRELOAD</a> adding a library whose <a class="tref" href="01-processes-and-files.html#t-constructor-function">constructor function</a> then waits for tests. For every test it <a class="tref" href="01-processes-and-files.html#t-fork">forks</a> a fresh <a class="tref" href="01-processes-and-files.html#t-child">child</a> that goes on to run the program's <code>main</code> on that test's <a class="tref" href="00-the-problem.html#t-input">input</a>. The server never uses "server" alone to mean this.</p>
+      <p class="def"><dfn id="t-verdict-publisher">Verdict publisher</dfn> The function that stores a job's verdict in the job table and wakes every waiter on that job with <code>pthread_cond_broadcast</code> (<code>cc_jt_publish</code> in <code>src/jobtable.c</code>).</p>
+    </section>
+
+    <section id="s2">
+      <h2>2. One submission, step by step</h2>
+      <ol>
+        <li><strong>Connect and send.</strong> A client (a web browser, or a script) opens a <a class="tref" href="04-network-and-event-loops.html#t-tcp">TCP</a> connection to <a class="tref" href="04-network-and-event-loops.html#t-port">port</a> 8080 and sends the submission: an HTTP request <code>POST /api/submit</code> whose JSON body holds the candidate's source code and either the oracle and generator or a problem statement.</li>
+        <li><strong>Accept and read.</strong> The master thread accepts the connection and reads the request, refusing anything too large, too slow or malformed.</li>
+        <li><strong>Check.</strong> It checks every field (is there a candidate? is the <a class="tref" href="00-the-problem.html#t-time-limit">time limit</a> between 50 ms and 10 s?). A bad submission gets status 400 at once, and nothing else happens.</li>
+        <li><strong>Name it.</strong> It makes a random ticket and writes the source files into the directory <code>/tmp/ccserver/&lt;ticket&gt;/</code>.</li>
+        <li><strong>Record it.</strong> It adds a job in state <code>QUEUED</code> to the job table.</li>
+        <li><strong>Queue it.</strong> It puts a task for the ticket into one of two message queues. No reference supplied: the queue for the AI pool. Reference supplied: the queue for the execution pool. If the queue is full it answers 503 instead of waiting.</li>
+        <li><strong>Hand the client to a waiter.</strong> It starts a waiter thread, gives it the connection's <a class="tref" href="01-processes-and-files.html#t-fd">fd</a>, and goes back to accepting. The waiter blocks, using no <a class="tref" href="01-processes-and-files.html#t-cpu">CPU</a>, until the verdict exists.</li>
+        <li><strong>Write the reference (only if needed).</strong> An AI thread takes the task, asks the LLM for an oracle and a generator, writes them into the ticket's directory, and puts the task into the execution queue.</li>
+        <li><strong>Compile.</strong> An execution thread takes the task and compiles the candidate, the oracle and the generator with <code>g++</code>.</li>
+        <li><strong>Start the fork servers.</strong> It starts each of the three binaries once as a fork server, connected to it by two <a class="tref" href="02-ipc-and-signals.html#t-pipe">pipes</a> each: six pipes.</li>
+        <li><strong>Run the tests.</strong> An <a class="tref" href="04-network-and-event-loops.html#t-event-loop">event loop</a> over those six pipes runs each test: seed → generator → input → oracle and candidate at the same time → compare the two <a class="tref" href="00-the-problem.html#t-output">outputs</a> <a class="tref" href="00-the-problem.html#t-token">token</a> by token. It stops at the first failure, or after all tests pass.</li>
+        <li><strong>Publish.</strong> The verdict publisher stores the verdict and broadcasts. The waiter wakes, sends the verdict as JSON in an <a class="tref" href="04-network-and-event-loops.html#t-http-response">HTTP response</a>, and closes the connection.</li>
+      </ol>
+      <div class="figure">
+        <svg viewBox="0 0 660 300" width="660" height="300" role="img" aria-label="Threads, queues and processes of the server">
+          <g font-family="IBM Plex Mono, monospace" font-size="11">
+            <rect x="10" y="20" width="90" height="40" rx="6" fill="var(--paper)" stroke="var(--ink-soft)"/>
+            <text x="55" y="44" fill="var(--ink)" text-anchor="middle">client</text>
+            <rect x="140" y="20" width="120" height="40" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/>
+            <text x="200" y="44" fill="var(--accent)" text-anchor="middle">master thread</text>
+            <rect x="300" y="20" width="110" height="40" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/>
+            <text x="355" y="44" fill="var(--accent)" text-anchor="middle">job table</text>
+            <rect x="140" y="110" width="120" height="40" rx="6" fill="var(--good-soft)" stroke="var(--good)"/>
+            <text x="200" y="134" fill="var(--good)" text-anchor="middle">waiter</text>
+            <rect x="450" y="20" width="200" height="40" rx="6" fill="var(--spec-soft)" stroke="var(--spec)"/>
+            <text x="550" y="44" fill="var(--spec)" text-anchor="middle">AI queue → AI pool (32)</text>
+            <rect x="450" y="110" width="200" height="40" rx="6" fill="var(--spec-soft)" stroke="var(--spec)"/>
+            <text x="550" y="134" fill="var(--spec)" text-anchor="middle">execution queue → pool</text>
+            <rect x="450" y="200" width="200" height="80" rx="6" fill="var(--warn-soft)" stroke="var(--warn)"/>
+            <text x="550" y="222" fill="var(--warn)" text-anchor="middle">per running job:</text>
+            <text x="550" y="242" fill="var(--ink)" text-anchor="middle">3 fork servers</text>
+            <text x="550" y="262" fill="var(--ink)" text-anchor="middle">6 pipes, 1 event loop</text>
+            <line x1="100" y1="40" x2="140" y2="40" stroke="var(--ink-soft)" stroke-width="1.5"/>
+            <line x1="260" y1="40" x2="300" y2="40" stroke="var(--ink-soft)" stroke-width="1.5"/>
+            <line x1="410" y1="40" x2="450" y2="40" stroke="var(--ink-soft)" stroke-width="1.5"/>
+            <path d="M410 50 C430 80, 430 110, 450 125" fill="none" stroke="var(--ink-soft)" stroke-width="1.5"/>
+            <line x1="550" y1="60" x2="550" y2="110" stroke="var(--ink-soft)" stroke-width="1.5"/>
+            <line x1="550" y1="150" x2="550" y2="200" stroke="var(--ink-soft)" stroke-width="1.5"/>
+            <line x1="200" y1="60" x2="200" y2="110" stroke="var(--ink-soft)" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <text x="208" y="90" fill="var(--ink-soft)">gives it the fd</text>
+            <path d="M450 240 C300 240, 300 150, 260 135" fill="none" stroke="var(--good)" stroke-width="1.5"/>
+            <text x="300" y="215" fill="var(--good)">publish + broadcast</text>
+            <path d="M140 130 C80 130, 55 100, 55 60" fill="none" stroke="var(--good)" stroke-width="1.5"/>
+            <text x="20" y="100" fill="var(--good)">verdict</text>
+          </g>
+        </svg>
+        <figcaption>One server <a class="tref" href="01-processes-and-files.html#t-process">process</a> with several kinds of thread, two message queues, and three fork servers for each running job.</figcaption>
+      </div>
+    </section>
+
+    <section id="s3">
+      <h2>3. The five layers, and where each lives</h2>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Layer</th><th>What it does</th><th>Files</th><th>Page</th></tr></thead>
+        <tbody>
+          <tr><td>1 · <a class="tref" href="04-network-and-event-loops.html#t-network">Network</a> and ingestion</td><td>accept, read and check a submission; make the ticket; hand the client to a waiter</td><td><code>src/server.c</code>, <code>src/http.c</code>, <code>src/common.c</code></td><td>6</td></tr>
+          <tr><td>2 · State and queues</td><td>the job table, and the two message queues between the master thread and the pools</td><td><code>src/jobtable.c</code>, <code>src/common.c</code></td><td>7</td></tr>
+          <tr><td>3 · Worker pools</td><td>the AI pool and the execution pool</td><td><code>src/ai.c</code>, <code>src/engine.c</code></td><td>8</td></tr>
+          <tr><td>4 · Test engine</td><td>compile, start fork servers, run tests through six pipes with <a class="tref" href="04-network-and-event-loops.html#t-epoll">epoll</a></td><td><code>src/engine.c</code>, <code>src/forkserver.c</code></td><td>9</td></tr>
+          <tr><td>5 · Verdicts</td><td>collect outputs, compare tokens, classify <a class="tref" href="00-the-problem.html#t-crash">crashes</a> and limits, publish</td><td><code>src/verdict.c</code>, <code>src/compare.c</code>, <code>src/jobtable.c</code></td><td>10</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tbl-wrap"><table>
+        <caption>The rest of the repository</caption>
+        <thead><tr><th>Path</th><th>What is in it</th></tr></thead>
+        <tbody>
+          <tr><td><code>include/*.h</code></td><td>shared C types; <code>fsproto.h</code> describes what the server and a fork server send each other</td></tr>
+          <tr><td><code>lib/libccfs.so</code></td><td>the <a class="tref" href="01-processes-and-files.html#t-shared-library">shared library</a> built from <code>src/forkserver.c</code>, loaded into every test program with LD_PRELOAD</td></tr>
+          <tr><td><code>tests/unit/</code>, <code>tests/regression/</code></td><td>C tests of single functions; 25 whole-system cases, each with its known correct verdict</td></tr>
+          <tr><td><code>bench/</code></td><td>measurement scripts, the original version for comparison, and raw results</td></tr>
+          <tr><td><code>public/index.html</code></td><td>the web page the server sends for <code>GET /</code></td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="s4">
+      <h2>4. How it is run</h2>
+      <p class="def"><dfn id="t-virtual-machine" data-also="VM|virtual machines">Virtual machine</dfn> A whole computer imitated by software, with its own <a class="tref" href="01-processes-and-files.html#t-operating-system">operating system</a>, running as a program on a real computer. Short form: VM. On a Mac, a program called Colima runs a Linux VM.</p>
+      <p class="def"><dfn id="t-container" data-also="containers">Container</dfn> A group of processes that the Linux <a class="tref" href="01-processes-and-files.html#t-kernel">kernel</a> gives their own view of the files, processes and network, so they seem to be alone on the machine. Unlike a VM, they share the real kernel.</p>
+      <p class="def"><dfn id="t-docker">Docker</dfn> A program that builds and runs containers. <code>docker build</code> compiles the server and its tests into a container image; <code>docker run</code> starts it. Options like <code>--sysctl fs.mqueue.msg_max=64</code> change kernel settings for that container.</p>
+      <p>This project was built and measured in a Docker container inside a Linux VM on an Apple M3 laptop, with 4 cores given to the VM.</p>
+      <p class="def"><dfn id="t-sandbox">Sandbox</dfn> A setup that stops a program from touching anything outside what it is allowed: other files, the network, other processes. This server is <strong>not</strong> a sandbox. Test programs are limited in time, <a class="tref" href="00-the-problem.html#t-memory">memory</a> and output only. It must only be used with code you trust.</p>
+      <p>Two more limits of the design. The job table lives only in memory, so restarting the server forgets every ticket. And each client waiting for a verdict costs one thread.</p>
+    </section>
+
+    <section>
+      <h2>Check yourself</h2>
+      <details class="q"><summary>What travels through the message queues: the source code, or something else?</summary><p>An 80-byte task: ticket, limits, seed. The code stays on disk in the ticket's directory.</p></details>
+      <details class="q"><summary>Why doesn't the master thread wait for the verdict itself?</summary><p>A verdict can take seconds or minutes. While it waited, no other client could connect. It gives the connection to a waiter and goes back to accepting.</p></details>
+      <details class="q"><summary>What is the difference between a waiter and a worker?</summary><p>A waiter holds one client's connection and blocks until the verdict exists; it does no work. A worker takes tasks from a queue and does the work: asking the LLM, or compiling and testing.</p></details>
+      <details class="q"><summary>Why does a job with a supplied reference skip the AI queue?</summary><p>So that slow LLM requests can only delay jobs that need the LLM.</p></details>
+    </section>
+  </main>
+  <div class="pager">
+    <a href="04-network-and-event-loops.html"><span class="lbl">Back</span>← 4 · Networks and epoll</a>
+    <a class="next" href="06-part-1-network-ingestion.html"><span class="lbl">Next</span>6 · Network and ingestion →</a>
+  </div>
+</div>
+</body>
+</html>

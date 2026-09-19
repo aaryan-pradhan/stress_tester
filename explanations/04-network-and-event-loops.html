@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Networking and Epoll · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>4 · Networks and epoll · Code Evaluation Server</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <link rel="stylesheet" href="style.css">
@@ -12,204 +12,171 @@
 <script defer src="render.js"></script>
 </head>
 <body>
-<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="offline-note">Formulas are drawn by KaTeX, which loads from the internet. Without a connection they show as raw text.</div>
 <div class="page">
   <header class="masthead">
-    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">4 · Networking and epoll</span></div>
-    <span class="stage-tag">Level 1 · Foundations 4 of 5</span>
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">4 · Networks and epoll</span></div>
+    <span class="stage-tag">Page 4 of 12</span>
     <h1 class="title">TCP, HTTP, framing and epoll</h1>
-    <p class="dek">From "what is a socket" to a single thread watching six pipes at once: TCP and UDP, the server socket lifecycle, why TCP has no message boundaries, just enough HTTP, delimiters that can't be forged, and the event loop.</p>
+    <p class="dek">How programs on different computers talk, how to tell where one message ends in a stream of bytes, and how one thread can watch many channels at once.</p>
+    <p class="defines"><span class="box-label">Defines</span><a href="#t-network">Network</a>, <a href="#t-packet">Packet</a>, <a href="#t-protocol">Protocol</a>, <a href="#t-ip-address">IP address</a>, <a href="#t-port">Port</a>, <a href="#t-connection">Connection</a>, <a href="#t-tcp">TCP</a>, <a href="#t-udp">UDP</a>, <a href="#t-socket">Socket</a>, <a href="#t-listening-socket">Listening socket</a>, <a href="#t-byte-stream">Byte stream</a>, <a href="#t-receive-timeout">Receive timeout</a>, <a href="#t-slowloris">Slowloris</a>, <a href="#t-http">HTTP</a>, <a href="#t-http-request">HTTP request</a>, <a href="#t-http-method">HTTP method</a>, <a href="#t-content-length">Content-Length</a>, <a href="#t-http-response">HTTP response</a>, <a href="#t-status-code">Status code</a>, <a href="#t-json">JSON</a>, <a href="#t-api">API</a>, <a href="#t-long-polling">Long polling</a>, <a href="#t-framing">Framing</a>, <a href="#t-length-prefix">Length prefix</a>, <a href="#t-delimiter">Delimiter</a>, <a href="#t-nonce">Nonce</a>, <a href="#t-non-blocking">Non-blocking</a>, <a href="#t-epoll">epoll</a>, <a href="#t-event-loop">Event loop</a>, <a href="#t-watchdog">Watchdog</a></p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>file descriptors, short reads and close-on-exec from <a href="01-processes-and-files.html#s2">page 1</a> · pipes, SIGPIPE and EINTR from <a href="02-ipc-and-signals.html#s1">page 2</a> · blocking vs polling from <a href="03-threads-and-locks.html#s9">page 3, section 9</a>.</div>
-
     <section id="s1">
-      <h2>1. Layers: who is responsible for what</h2>
-      <p>Networking is built in layers. Each one relies on the one below and doesn't care about the one above:</p>
-      <div class="tbl-wrap"><table>
-        <thead><tr><th>Layer</th><th>Job</th><th>Knows about</th></tr></thead>
-        <tbody>
-          <tr><td>HTTP (application)</td><td>meaning: "POST this JSON to <code>/api/submit</code>"</td><td>methods, paths, headers, bodies</td></tr>
-          <tr><td>TCP / UDP (transport)</td><td>getting bytes between two programs</td><td>ports, connections, ordering</td></tr>
-          <tr><td>IP (network)</td><td>getting packets between two machines</td><td>IP addresses, routing</td></tr>
-        </tbody>
-      </table></div>
-      <p>TCP doesn't know what <code>GET</code> means. It carries bytes. HTTP is just a convention for what those bytes say. HTTPS is HTTP inside TLS encryption. The server here speaks plain HTTP. Its only HTTPS traffic is the outgoing call to the LLM, which libcurl handles.</p>
-      <p>A <em class="term">socket</em> is the OS's endpoint for network communication. As always in Unix, the kernel hands your program a file descriptor for it, so <code>read</code>, <code>write</code> and <code>close</code> work on it just as on a file.</p>
+      <h2>1. Networks, addresses and ports</h2>
+      <p class="def"><dfn id="t-network">Network</dfn> Computers connected so that they can send <a class="tref" href="00-the-problem.html#t-byte">bytes</a> to each other. The internet is a network of networks.</p>
+      <p class="def"><dfn id="t-packet" data-also="packets">Packet</dfn> A small group of bytes sent across a network as one unit, typically up to about 1,500 bytes. Larger data is split into many packets.</p>
+      <p class="def"><dfn id="t-protocol" data-also="protocols">Protocol</dfn> An agreed set of rules for what two <a class="tref" href="00-the-problem.html#t-program">programs</a> send each other and in what order.</p>
+      <p class="def"><dfn id="t-ip-address" data-also="IP addresses|IP">IP address</dfn> The number that identifies a computer on a network, written like <code>127.0.0.1</code>. IP (Internet Protocol) is the set of rules for getting packets from one computer to another. <code>127.0.0.1</code> always means "this same computer".</p>
+      <p class="def"><dfn id="t-port" data-also="ports">Port</dfn> A number from 1 to 65,535 that identifies one program's endpoint on a computer. This <a class="tref" href="00-the-problem.html#t-server">server</a> listens on port 8080 by default. An IP address plus a port names one program on one computer: <code>127.0.0.1:8080</code>.</p>
     </section>
 
     <section id="s2">
-      <h2>2. TCP vs UDP</h2>
-      <p><em class="term">TCP</em> (Transmission Control Protocol) gives two programs a reliable, ordered, two-way <em>byte stream</em>. Lost packets are retransmitted, out-of-order packets are reordered, duplicates are dropped. <em>Flow control</em> stops a fast sender from drowning a slow receiver, and <em>congestion control</em> backs off when the network is overloaded. <em class="term">UDP</em> sends independent datagrams with none of those promises.</p>
-      <div class="tbl-wrap"><table>
-        <thead><tr><th>Feature</th><th>TCP</th><th>UDP</th></tr></thead>
-        <tbody>
-          <tr><td>Connection</td><td>yes, a 3-way handshake first</td><td>none</td></tr>
-          <tr><td>Delivery / order</td><td>guaranteed, in order</td><td>no guarantee</td></tr>
-          <tr><td>Data model</td><td>byte stream: message boundaries <strong>not</strong> kept</td><td>datagrams: each message arrives whole or not at all</td></tr>
-          <tr><td>Flow / congestion control</td><td>yes</td><td>no</td></tr>
-          <tr><td><code>socket()</code> type</td><td><code>SOCK_STREAM</code></td><td><code>SOCK_DGRAM</code></td></tr>
-          <tr><td>Server calls</td><td>socket → bind → listen → accept</td><td>socket → bind → recvfrom</td></tr>
-          <tr><td>Typical use</td><td>HTTP, SSH, databases</td><td>DNS, games, live audio and video</td></tr>
-        </tbody>
-      </table></div>
-      <p>A code judge can't tolerate a lost byte of source code, so it uses TCP.</p>
+      <h2>2. TCP and UDP</h2>
+      <p class="def"><dfn id="t-connection" data-also="connections">Connection</dfn> A two-way link between two programs, set up before they exchange bytes and kept until one side closes it.</p>
+      <p class="def"><dfn id="t-tcp">TCP</dfn> Transmission Control Protocol, built on IP. It gives two programs a connection that is reliable and ordered: a two-way stream of bytes. Lost packets are sent again, packets that arrive out of order are put back in order, and a fast sender is slowed down for a slow receiver.</p>
+      <p class="def"><dfn id="t-udp">UDP</dfn> User Datagram Protocol, also built on IP. It sends separate <a class="tref" href="02-ipc-and-signals.html#t-message">messages</a> with none of TCP's promises: a message can be lost, repeated or arrive out of order.</p>
+      <p>A program that receives <a class="tref" href="00-the-problem.html#t-source-code">source code</a> can't afford to lose a byte, so this server uses TCP.</p>
     </section>
 
     <section id="s3">
-      <h2>3. The server socket lifecycle</h2>
-      <p>Every TCP server does <strong>create → name → listen → accept → talk → close</strong>. Here's the real code from <code>main</code> in <code>src/server.c</code>:</p>
-      <pre class="code"><code>int lfd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);          /* 1. create: IPv4 + TCP       */
-int one = 1;
-setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &amp;one, sizeof one);       /*    allow fast restarts      */
+      <h2>3. Sockets, and how a server accepts connections</h2>
+      <p class="def"><dfn id="t-socket" data-also="sockets">Socket</dfn> The <a class="tref" href="01-processes-and-files.html#t-kernel">kernel</a>'s object for one end of network communication. The kernel gives the program an <a class="tref" href="01-processes-and-files.html#t-fd">fd</a> for it, so <code>read</code>, <code>write</code> and <code>close</code> work on it as on a <a class="tref" href="00-the-problem.html#t-file">file</a>. <code>recv</code> and <code>send</code> are the socket versions of <code>read</code> and <code>write</code>, with extra options.</p>
+      <p class="def"><dfn id="t-listening-socket">Listening socket</dfn> A socket that doesn't carry data itself. It is attached to a port and receives new connections. Each accepted connection gets a new socket of its own.</p>
+      <pre class="code"><code>int lfd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);        /* 1. a TCP socket over IPv4           */
+setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &amp;one, sizeof one);     /*    may reuse the port right after a restart */
 struct sockaddr_in addr = {.sin_family = AF_INET,
-                           .sin_port = htons(port),                 /*    port in network order    */
-                           .sin_addr.s_addr = htonl(INADDR_ANY)};   /*    every local interface    */
-bind(lfd, (struct sockaddr *)&amp;addr, sizeof addr);                   /* 2. name: attach to :8080    */
-listen(lfd, 512);                                                   /* 3. listen, backlog 512      */
+                           .sin_port = htons(port),               /*    the port, in network byte order  */
+                           .sin_addr.s_addr = htonl(INADDR_ANY)}; /*    on every address of this computer */
+bind(lfd, (struct sockaddr *)&amp;addr, sizeof addr);                 /* 2. attach it to the port            */
+listen(lfd, 512);                                                 /* 3. start receiving connections      */
 for (;;) {
-    int fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);                /* 4. accept one connection    */
+    int fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);              /* 4. block until one arrives; new fd  */
     /* 5. read the request, reply ... 6. close(fd) */
 }</code></pre>
+      <p>That is the real start-up code from <code>main</code> in <code>src/server.c</code>. Line by line:</p>
       <ul>
-        <li><strong><code>SO_REUSEADDR</code></strong> lets a restarted server bind its port at once, even while connections from the previous run linger in TCP's <code>TIME_WAIT</code> state.</li>
-        <li><strong><code>htons</code> / <code>htonl</code></strong> ("host to network, short / long") convert 16- and 32-bit numbers to network byte order (big-endian). Ports are 16-bit (<code>htons</code>), IPv4 addresses 32-bit (<code>htonl</code>). <code>ntohs</code> / <code>ntohl</code> go back.</li>
-        <li><strong><code>INADDR_ANY</code></strong> means "accept connections arriving on any of this machine's addresses".</li>
-        <li><strong><code>SOCK_CLOEXEC</code> / <code>accept4</code></strong> set close-on-exec atomically, so no socket leaks into <code>g++</code> or a test program (page 1, section 8).</li>
+        <li><code>SOCK_STREAM</code> means TCP. <code>SOCK_CLOEXEC</code> and <code>accept4(..., SOCK_CLOEXEC)</code> set <a class="tref" href="01-processes-and-files.html#t-close-on-exec">close-on-exec</a> at creation, so no socket leaks into <code>g++</code> or a <a class="tref" href="00-the-problem.html#t-test">test</a> program.</li>
+        <li><code>htons</code> and <code>htonl</code> put 16- and 32-bit numbers into <em>network byte order</em>: most significant byte first, as network protocols require. Many <a class="tref" href="01-processes-and-files.html#t-cpu">CPUs</a> store numbers the other way round.</li>
+        <li><code>listen(lfd, 512)</code>: the kernel itself completes new connections, with a three-packet exchange called the <em>handshake</em>, and keeps finished ones in a list until the program takes them. 512 is the requested length of that list, the <em>backlog</em>.</li>
+        <li><code>accept4</code> takes the next finished connection off the list and returns a new fd for it. <code>lfd</code> keeps listening. So the server can accept a new <a class="tref" href="00-the-problem.html#t-client">client</a> while another <a class="tref" href="03-threads-and-locks.html#t-thread">thread</a> still holds an older client's fd.</li>
       </ul>
-      <p><strong>The 3-way handshake and the backlog.</strong> A client connects by sending SYN; the kernel answers SYN-ACK; the client replies ACK. The kernel does all of this <em>by itself</em> and parks the finished connection in an accept queue. <code>accept</code> just takes the next one off that queue. The <code>listen</code> backlog (512) is a requested limit on that queue. If the program accepts too slowly and it fills, new connection attempts wait or fail.</p>
-      <p><strong>Two fds, two jobs.</strong> <code>lfd</code> is the <em>listening</em> socket and keeps listening forever. Each <code>accept</code> returns a <em>new</em> fd for one specific client. That's why the server can keep accepting while a waiter thread holds an older client's fd.</p>
     </section>
 
     <section id="s4">
       <h2>4. TCP is a byte stream</h2>
-      <p>TCP keeps the <em>order</em> of bytes, not the boundaries between your <code>send</code> calls:</p>
+      <p class="def"><dfn id="t-byte-stream">Byte stream</dfn> A channel that keeps the order of bytes but not the boundaries between separate writes. TCP connections and <a class="tref" href="02-ipc-and-signals.html#t-pipe">pipes</a> are byte streams.</p>
       <pre class="code"><code>send(fd, "HELLO", 5, 0);
 send(fd, "WORLD", 5, 0);
-/* the receiver may get "HELLOWORLD", or "HEL" + "LOWORLD", or "HELLOW" + "ORLD" ... */</code></pre>
-      <p>Two consequences for real code:</p>
-      <ul>
-        <li><strong>Loop on receive.</strong> One <code>recv</code> may return part of a request, so the reader keeps reading until its protocol says the message is complete (section 7).</li>
-        <li><strong>Loop on send.</strong> <code>send(fd, buf, 10000, 0)</code> may accept only 7,000 bytes. You must send the other 3,000 yourself. <code>send_all</code> in <code>src/http.c</code> loops until everything is written. It passes <code>MSG_NOSIGNAL</code>, so writing to a vanished client returns <code>EPIPE</code> instead of raising SIGPIPE.</li>
-      </ul>
+/* the other side may receive "HELLOWORLD", or "HEL" then "LOWORLD", or ... */</code></pre>
+      <p>So a reader loops <code>recv</code> until its protocol says the message is complete (section 7), and a writer loops <code>send</code>, because <code>send(fd, buf, 10000, 0)</code> may take only 7,000 bytes. <code>send_all</code> in <code>src/http.c</code> loops until everything is sent. It passes <code>MSG_NOSIGNAL</code>: sending to a client that has gone away returns an error instead of raising SIGPIPE.</p>
     </section>
 
     <section id="s5">
-      <h2>5. Receive timeouts, and what they don't protect</h2>
-      <p>A blocking <code>recv</code> waits until data arrives. If one thread accepts and reads every connection itself, one client that connects and sends nothing stalls everyone behind it. <code>SO_RCVTIMEO</code> bounds each receive: after the timeout <code>recv</code> fails with <code>EAGAIN</code>, and the server can give up on that client.</p>
-      <div class="worked">
-        <span class="box-label">Worked example · the cost of a silent client</span>
-        <p>The master thread's receive timeout is 5 s. A client connects and sends nothing. The master waits 5 s, replies <code>408 Request Timeout</code>, closes, and accepts the next connection. Every client that arrived in those 5 s waits up to 5 s longer. Ten silent clients in a row can delay a real request by up to \(10 \times 5 = 50\) s.</p>
+      <h2>5. Receive timeouts</h2>
+      <p>A <a class="tref" href="02-ipc-and-signals.html#t-block">blocking</a> <code>recv</code> waits until data arrives. If one thread reads every client's request itself, a client that connects and sends nothing holds up everyone behind it.</p>
+      <p class="def"><dfn id="t-receive-timeout" data-also="SO_RCVTIMEO">Receive timeout</dfn> A limit set on a socket with <code>SO_RCVTIMEO</code>: a single <code>recv</code> that gets no data for that long fails with the error <code>EAGAIN</code>. This server uses 5 s.</p>
+      <div class="worked"><span class="box-label">Worked example · the cost of a silent client</span>
+        <p>A client connects and sends nothing. The reading thread waits 5 s, gives up on it, and moves on. Everyone who connected meanwhile waited up to 5 s longer. Ten silent clients in a row can delay a real request by up to 50 s.</p>
       </div>
-      <div class="callout impl">
-        <span class="box-label">Be careful · the timeout is per recv, not per request</span>
-        <p><code>SO_RCVTIMEO</code> restarts on every successful <code>recv</code>. A client that sends <em>one byte every 4.9 s</em> never trips it, and holds the master thread for as long as it keeps dribbling, up to 16 KiB of headers plus a 2 MiB body. That's the classic "slowloris" attack. The server's defence ends at the byte limits. A real fix is a deadline for the whole request, or reading requests on non-blocking sockets in an event loop instead of on the master thread. The study notes' "prevents slow clients from stalling the master loop" holds only for clients that go completely silent.</p>
-      </div>
+      <p class="def"><dfn id="t-slowloris">Slowloris</dfn> A client that sends one byte just before each timeout runs out, so no single <code>recv</code> ever times out. The receive timeout restarts after every successful <code>recv</code>, so it doesn't stop this. On this server such a client can hold the reading thread until it hits the size limits (16 <a class="tref" href="00-the-problem.html#t-kib">KiB</a> of headers, 2 MiB of body, section 6).</p>
     </section>
 
     <section id="s6">
-      <h2>6. Just enough HTTP/1.1</h2>
-      <p>An HTTP request is a text <em>header</em>, a blank line (<code>\r\n\r\n</code>), then an optional <em>body</em>. <code>Content-Length</code> says exactly how many body bytes follow.</p>
-      <pre class="code"><code>POST /api/submit HTTP/1.1               &lt;- request line: METHOD PATH VERSION
+      <h2>6. Just enough HTTP</h2>
+      <p class="def"><dfn id="t-http">HTTP</dfn> HyperText Transfer Protocol: the protocol web browsers and web servers use, on top of TCP. A client sends a <em>request</em>; the server sends back a <em>response</em>. HTTPS is HTTP with the bytes encrypted (by a protocol called TLS) so others on the network can't read or change them.</p>
+      <p class="def"><dfn id="t-http-request" data-also="HTTP requests">HTTP request</dfn> Text lines, a blank line (<code>\r\n\r\n</code>), then an optional <em>body</em> of bytes. The first line is <em>method path version</em>. The following lines are <em>headers</em>, <code>Name: value</code> pairs.</p>
+      <p class="def"><dfn id="t-http-method" data-also="GET|POST">HTTP method</dfn> The first word of a request. GET means "send me this"; POST means "here is data to <a class="tref" href="01-processes-and-files.html#t-process">process</a>".</p>
+      <p class="def"><dfn id="t-content-length" data-also="Content-Length">Content-Length</dfn> The header that says exactly how many body bytes follow the blank line.</p>
+      <pre class="code"><code>POST /api/submit HTTP/1.1          &lt;- method, path, version
 Host: 127.0.0.1:8080
 Content-Type: application/json
-Content-Length: 61                       &lt;- the body is exactly 61 bytes
-                                         &lt;- blank line = \r\n\r\n ends the header
-{"candidate_code":"int main(){}","oracle_code":"...","...":1}</code></pre>
-      <p>The methods that matter here: <code>GET</code> fetches something, <code>POST</code> submits something to be processed. The reply is a status line (<code>HTTP/1.1 200 OK</code>), headers, a blank line and a body. Status codes used by this server:</p>
+Content-Length: 61                  &lt;- the body is exactly 61 bytes
+                                    &lt;- blank line: the headers end
+{"candidate_code":"int main(){}", ...}</code></pre>
+      <p class="def"><dfn id="t-http-response" data-also="HTTP responses">HTTP response</dfn> The server's reply: a status line such as <code>HTTP/1.1 200 OK</code>, headers, a blank line, a body.</p>
+      <p class="def"><dfn id="t-status-code" data-also="status codes">Status code</dfn> The number in the status line. 2xx means success, 4xx means the client did something wrong, 5xx means the server couldn't do it.</p>
       <div class="tbl-wrap"><table>
+        <caption>Status codes this server sends</caption>
         <thead><tr><th>Code</th><th>Meaning here</th></tr></thead>
         <tbody>
-          <tr><td>200 / 202</td><td>here is the result / accepted, here is your ticket (<code>"wait": false</code>)</td></tr>
-          <tr><td>400</td><td>malformed request or invalid field</td></tr>
-          <tr><td>404</td><td>no such route, or unknown/evicted ticket</td></tr>
+          <tr><td>200</td><td>here is the result</td></tr>
+          <tr><td>202</td><td>accepted; the result will come later (page 6)</td></tr>
+          <tr><td>400</td><td>the request is malformed, or a field is invalid</td></tr>
+          <tr><td>404</td><td>no such path, or nothing known by that name</td></tr>
           <tr><td>408</td><td>the client stopped sending (receive timeout)</td></tr>
           <tr><td>413 / 431</td><td>body over 2 MiB / headers over 16 KiB</td></tr>
-          <tr><td>500 / 503</td><td>couldn't write files / job table, queue or waiter capacity full</td></tr>
-          <tr><td>504</td><td>a waiter's deadline passed before the verdict</td></tr>
+          <tr><td>500</td><td>the server couldn't write its files</td></tr>
+          <tr><td>503</td><td>the server is full right now; try later</td></tr>
+          <tr><td>504</td><td>the server gave up waiting for a result</td></tr>
         </tbody>
       </table></div>
-      <p><code>Connection: close</code> means one request per connection: the server closes the socket after replying. And nothing forces a server to reply <em>quickly</em>. A client that sends a request and waits is in effect subscribed to one event, the reply. That's how a client can wait for a verdict without polling (<em>long polling</em>).</p>
+      <p class="def"><dfn id="t-json">JSON</dfn> A text format for structured data: <code>{"tests": 1000, "wait": true, "name": "a+b"}</code>. Curly braces hold named fields; values are numbers, strings in quotes, <code>true</code>/<code>false</code>, lists in <code>[ ]</code>, or more braces. This server reads JSON with the <strong>cJSON</strong> library.</p>
+      <p class="def"><dfn id="t-api" data-also="APIs">API</dfn> Application programming interface: the list of requests a program accepts and their exact format. A server's API is its paths, methods and JSON fields.</p>
+      <p>This server answers one request per connection and then closes it (it sends the header <code>Connection: close</code>). Nothing forces a server to answer quickly, so a client that sends a request and waits is effectively waiting for one event, the answer.</p>
+      <p class="def"><dfn id="t-long-polling">Long polling</dfn> A client sends a request, and the server deliberately doesn't answer until the thing the client wants exists. The client learns the result the moment it is ready, with one request instead of repeated <a class="tref" href="03-threads-and-locks.html#t-polling">polling</a>.</p>
     </section>
 
     <section id="s7">
       <h2>7. Framing: where does a message end?</h2>
-      <p>Any byte stream (a TCP connection, a pipe) needs <em class="term">framing</em>, a rule for where one message ends. There are two common ways:</p>
+      <p class="def"><dfn id="t-framing">Framing</dfn> A rule for where one message ends in a byte stream.</p>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Scheme</th><th>How it works</th><th>Weakness</th></tr></thead>
         <tbody>
-          <tr><td>Length prefix</td><td>send the size first (<code>Content-Length</code>, or a 4-byte integer), then exactly that many bytes</td><td>the sender must know the size before sending</td></tr>
-          <tr><td>Delimiter</td><td>send bytes until a special marker</td><td>breaks if the payload can contain the marker</td></tr>
+          <tr><td><dfn id="t-length-prefix">Length prefix</dfn></td><td>send the size first (Content-Length, or a 4-byte number), then exactly that many bytes</td><td>the sender must know the size before it starts</td></tr>
+          <tr><td><dfn id="t-delimiter" data-also="delimiters">Delimiter</dfn></td><td>send bytes until a special marker, such as <code>---EOF---</code></td><td>breaks if the message itself can contain the marker</td></tr>
         </tbody>
       </table></div>
-      <p>A delimiter is safe when whoever writes the payload can't know or guess it. A random <em class="term">nonce</em> ("number used once") inside the marker achieves that:</p>
-      <div class="eq">
-        \[ P(\text{a program guesses the marker}) = \frac{1}{16^{16}} = \frac{1}{2^{64}} \approx 5.4 \times 10^{-20} \]
-        <p class="note">Per attempt, for 16 hex digits chosen uniformly at random. Each hex digit has 16 values, and \(16^{16} = (2^4)^{16} = 2^{64}\).</p>
-      </div>
-      <div class="callout impl">
-        <span class="box-label">In the code · both schemes, one per direction</span>
-        <p>HTTP bodies use <code>Content-Length</code>. Requests to a fork server are length-prefixed: a 4-byte length, then that many bytes of stdin. Responses are delimited: the program's output, then <code>---EOF-&lt;nonce&gt;---</code> and the exit information. The worker knows the input's size before sending, but not the output's, which the program decides. The nonce is 16 hex digits from <code>getrandom</code>, new for every job.</p>
-      </div>
+      <p class="def"><dfn id="t-nonce">Nonce</dfn> "Number used once": a random value chosen freshly for one use. Putting a nonce inside a delimiter makes it one that the message's author can't know, so can't print by accident or on purpose.</p>
+      <div class="eq">\[ P(\text{a program guesses the marker}) = \frac{1}{16^{16}} = \frac{1}{2^{64}} \approx 5.4 \times 10^{-20} \]<p class="note">For a nonce of 16 hexadecimal digits (0–9, a–f), each one of 16 values, chosen at random.</p></div>
+      <div class="callout impl"><span class="box-label">In this project · both schemes, one per direction</span><p>HTTP bodies use Content-Length. Between the server and a test program (page 9), each test's <a class="tref" href="00-the-problem.html#t-input">input</a> is sent with a length prefix, because its size is known. The program's <a class="tref" href="00-the-problem.html#t-output">output</a> comes back ended by a delimiter, <code>---EOF-&lt;nonce&gt;---</code>, because nobody knows in advance how much a program will print. The nonce is 16 random hexadecimal digits, new for every <a class="tref" href="00-the-problem.html#t-candidate">candidate</a> tested.</p></div>
     </section>
 
     <section id="s8">
-      <h2>8. Non-blocking file descriptors</h2>
-      <p>With <code>O_NONBLOCK</code> set (<code>fcntl(fd, F_SETFL, flags | O_NONBLOCK)</code>), a read that would wait fails immediately with <code>EAGAIN</code>. A write into a full pipe writes what fits and then fails with <code>EAGAIN</code>. The program does something else and retries when the kernel says the fd is ready. That requires keeping state per fd: how much of a request is already written, what's been read so far.</p>
+      <h2>8. Non-blocking fds</h2>
+      <p class="def"><dfn id="t-non-blocking" data-also="O_NONBLOCK|nonblocking">Non-blocking</dfn> An fd with the <code>O_NONBLOCK</code> option, set with <code>fcntl</code>. A <code>read</code> that would block fails at once with <code>EAGAIN</code>; a <code>write</code> into a full pipe writes what fits and then fails with <code>EAGAIN</code>. The program does something else and tries again when the kernel says the fd is ready.</p>
+      <p>That means the program must remember, for each fd, how far it has got: how many bytes of a request are already written, what it has read so far.</p>
     </section>
 
     <section id="s9">
-      <h2>9. The problem epoll solves</h2>
-      <p>Suppose one thread must serve six pipes. Blocking on any single one risks the deadlock from page 2, section 2. What it needs is "sleep until <em>any</em> of these is ready". The older calls <code>select</code> and <code>poll</code> take the whole list of fds on every call, so each call costs \(O(n)\) in the number watched. Linux's <em class="term">epoll</em> keeps the interest list inside the kernel and returns only the ready fds.</p>
+      <h2>9. epoll</h2>
+      <p>One thread must look after six pipes. Blocking on any single one risks the <a class="tref" href="02-ipc-and-signals.html#t-deadlock">deadlock</a> from page 2. It needs "block until <em>any</em> of these is ready". <code>poll()</code> can do that, but it takes the whole list of fds on every call, so each call costs time in proportion to how many are watched.</p>
+      <p class="def"><dfn id="t-epoll">epoll</dfn> Linux's system for watching many fds. The kernel keeps the list of watched fds, and a call returns only the ones that are ready.</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Call</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><code>epoll_create1(EPOLL_CLOEXEC)</code></td><td>create an epoll instance; it is itself an fd</td></tr>
+          <tr><td><code>epoll_ctl(ep, ADD / MOD / DEL, fd, &amp;ev)</code></td><td>add an fd, change what to watch it for, or remove it. <code>EPOLLIN</code> means "tell me when it has data to read", <code>EPOLLOUT</code> "when I can write". <code>ev.data</code> holds a number of your choice, returned with each event.</td></tr>
+          <tr><td><code>epoll_wait(ep, events, max, timeout_ms)</code></td><td>block until at least one fd is ready or the timeout passes; return only the ready ones</td></tr>
+        </tbody>
+      </table></div>
+      <p>Two details. <code>EPOLLHUP</code> (the other end closed) and <code>EPOLLERR</code> are always reported. And by default an fd keeps being reported for as long as it stays ready, so a loop that reads only part of the data is simply told again next time.</p>
     </section>
 
     <section id="s10">
-      <h2>10. The epoll API</h2>
-      <div class="tbl-wrap"><table>
-        <thead><tr><th>Call</th><th>Purpose</th></tr></thead>
-        <tbody>
-          <tr><td><code>epoll_create1(EPOLL_CLOEXEC)</code></td><td>create an epoll instance (itself an fd)</td></tr>
-          <tr><td><code>epoll_ctl(ep, ADD / MOD / DEL, fd, &amp;ev)</code></td><td>add an fd with an interest mask (<code>EPOLLIN</code> readable, <code>EPOLLOUT</code> writable), change the mask, or remove it; <code>ev.data</code> carries a tag of your choosing</td></tr>
-          <tr><td><code>epoll_wait(ep, events, max, timeout_ms)</code></td><td>sleep until at least one fd is ready or the timeout passes; returns only the ready ones</td></tr>
-        </tbody>
-      </table></div>
-      <p><code>EPOLLHUP</code> (the other end closed) and <code>EPOLLERR</code> are always reported, even with an empty mask. In the default <em>level-triggered</em> mode, an fd keeps being reported for as long as it stays ready, so a loop that reads only part of the data is told again next time. <em>Edge-triggered</em> mode (<code>EPOLLET</code>) reports only the moment it <em>becomes</em> ready, which is faster but means you must drain it completely every time.</p>
+      <h2>10. The event loop</h2>
+      <p class="def"><dfn id="t-event-loop" data-also="event loops">Event loop</dfn> One thread repeating three steps: block in <code>epoll_wait</code>; for each ready fd, read until <code>EAGAIN</code> or write until done or <code>EAGAIN</code>; then move each conversation forward with whatever is now complete.</p>
+      <p>Watch for <code>EPOLLOUT</code> only while bytes are waiting to be written. An idle pipe is always writable, so watching it permanently would make <code>epoll_wait</code> return at once every time: a loop that spins without doing anything.</p>
+      <p class="def"><dfn id="t-watchdog">Watchdog</dfn> A timeout that means "something that should have answered didn't". If <code>epoll_wait</code> returns with nothing ready after its timeout, some program has stopped responding.</p>
+      <div class="worked"><span class="box-label">Worked example · one test through the loop</span>
+        <p>Six fds: for each of the <a class="tref" href="00-the-problem.html#t-generator">generator</a>, <a class="tref" href="00-the-problem.html#t-oracle">oracle</a> and candidate, one pipe to send it a request and one to read its reply. The loop writes a <a class="tref" href="00-the-problem.html#t-seed">seed</a> to the generator and blocks. The generator's reply becomes readable; the loop reads until the delimiter and now has the test input. It sends that input to both the oracle and the candidate. Suppose it is 3 MiB and each pipe holds 1 MiB: the writes stop with <code>EAGAIN</code>, so the loop watches both for <code>EPOLLOUT</code> and blocks again. As each program empties its pipe, the loop writes more, and stops watching for <code>EPOLLOUT</code> once all 3 MiB are sent. The two answers can finish in either order; the loop compares them once both delimiters have arrived.</p>
+      </div>
+      <div class="callout impl"><span class="box-label">Be careful · where epoll is used</span><p>This server uses epoll only inside each test-running thread, for its six pipes (<code>run_job</code> in <code>src/engine.c</code>). The network side does not use epoll: one thread accepts and reads with blocking calls, and each waiting client gets its own thread. "A single-threaded epoll loop streaming tests between long-lived processes" is accurate. "An epoll-based HTTP server" is not.</p></div>
     </section>
 
-    <section id="s11">
-      <h2>11. The event-loop pattern</h2>
-      <p>An <em class="term">event loop</em> is one thread repeating three steps:</p>
-      <ol>
-        <li><code>epoll_wait</code> with a timeout;</li>
-        <li>for each ready fd: read until <code>EAGAIN</code> into that fd's buffer, or write pending bytes until done or <code>EAGAIN</code>;</li>
-        <li>advance each conversation's state machine with whatever is now complete. Register <code>EPOLLOUT</code> <em>only while</em> bytes are waiting to be written: an idle pipe is always writable, so a permanent <code>EPOLLOUT</code> would wake the loop constantly.</li>
-      </ol>
-      <p>If <code>epoll_wait</code> times out with nothing ready, something that should have answered didn't. The timeout doubles as a watchdog.</p>
-      <div class="worked">
-        <span class="box-label">Worked example · one test through the loop</span>
-        <p>Six fds: request and response pipes for the generator, oracle and candidate. The loop writes a seed to the generator's request pipe and waits. The generator's response becomes readable; the loop reads until the delimiter appears and now has the test input. It queues that input on the oracle's and candidate's request pipes. Suppose the input is 3 MiB and each pipe holds 1 MiB: the first writes stop with <code>EAGAIN</code>, so the loop registers <code>EPOLLOUT</code> on both and goes back to waiting. As each fork server drains its pipe the loop writes more, and removes <code>EPOLLOUT</code> once all 3 MiB are sent. The two answers can finish in either order. The loop compares them once both delimiters have arrived.</p>
-      </div>
-      <div class="callout impl">
-        <span class="box-label">Be careful · where epoll is and isn't used</span>
-        <p>epoll lives inside each execution worker, multiplexing that job's six pipes (<code>run_job</code> in <code>src/engine.c</code>). The <em>network</em> side is not an epoll server: the master thread does blocking <code>accept</code> and <code>recv</code>, and waiting clients each sleep in their own thread. "An epoll-based HTTP server" would be inaccurate. "A single-threaded epoll event loop streaming tests between persistent processes" is accurate.</p>
-      </div>
-    </section>
-
-    <section id="check">
+    <section>
       <h2>Check yourself</h2>
-      <details class="q"><summary>Why does the server need Content-Length at all, if TCP is reliable?</summary><p>TCP is reliable but has no message boundaries. Without a length, the server can't tell whether the body has fully arrived or more bytes are coming.</p></details>
-      <details class="q"><summary>What's the difference between lfd and the fd returned by accept4?</summary><p>lfd is the listening socket and stays open forever. Each accept4 returns a new connected socket for one client, which the server (or a waiter) reads, writes and closes.</p></details>
-      <details class="q"><summary>A client sends one byte every 4 seconds. Does SO_RCVTIMEO = 5 s protect the master thread?</summary><p>No. The timeout restarts after every successful recv, so the client can hold the master thread until the header or body limit is reached.</p></details>
-      <details class="q"><summary>Why are fork-server requests length-prefixed but responses delimited?</summary><p>The worker knows each input's size before sending it, but can't know how much a program will print, so responses end with a nonce marker the program can't forge.</p></details>
-      <details class="q"><summary>Why register EPOLLOUT only while there are pending bytes?</summary><p>An idle pipe is always writable. A permanent EPOLLOUT would make epoll_wait return immediately every time: a busy loop.</p></details>
+      <details class="q"><summary>Why does the server need Content-Length, if TCP is reliable?</summary><p>TCP is a byte stream with no message boundaries. Without a length, the server can't tell whether the whole body has arrived.</p></details>
+      <details class="q"><summary>What is the difference between <code>lfd</code> and the fd <code>accept4</code> returns?</summary><p><code>lfd</code> is the listening socket and stays open. Each <code>accept4</code> returns a new socket for one client's connection.</p></details>
+      <details class="q"><summary>A client sends one byte every 4 seconds. Does a 5 s receive timeout stop it?</summary><p>No. The timeout restarts after every successful <code>recv</code> (slowloris). Only the size limits end it.</p></details>
+      <details class="q"><summary>Why are inputs to a test program length-prefixed but its outputs delimited?</summary><p>The input's size is known before sending. The output's isn't, so it ends with a nonce marker the program can't guess.</p></details>
+      <details class="q"><summary>Why watch for <code>EPOLLOUT</code> only while bytes are waiting?</summary><p>An idle pipe is always writable, so <code>epoll_wait</code> would return immediately forever.</p></details>
     </section>
-
-    <div class="recap"><span class="box-label">Carried forward</span>HTTP over TCP over IP · TCP vs UDP · socket → bind → listen → accept4; SO_REUSEADDR, htons/htonl, INADDR_ANY, backlog, handshake done by the kernel · byte stream: loop on recv and send, MSG_NOSIGNAL · SO_RCVTIMEO is per recv (silent vs slowloris clients) · HTTP anatomy and status codes, long polling · framing by length vs delimiter; nonce odds \(2^{-64}\) · O_NONBLOCK/EAGAIN · epoll API, level vs edge triggering · event loop with per-fd buffers, EPOLLOUT toggling and a watchdog · epoll is for the pipes, not the HTTP front end.</div>
   </main>
   <div class="pager">
     <a href="03-threads-and-locks.html"><span class="lbl">Back</span>← 3 · Threads and locks</a>
-    <a class="next" href="05-stress-testing.html"><span class="lbl">Next</span>5 · Stress testing →</a>
+    <a class="next" href="05-the-whole-system.html"><span class="lbl">Next</span>5 · The whole system →</a>
   </div>
 </div>
 </body>

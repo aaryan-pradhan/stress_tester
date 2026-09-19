@@ -75,7 +75,7 @@
           <span class="box-label">Be careful</span>
           <p>Don't describe the project as "an epoll-based HTTP server". Epoll multiplexes the IPC pipes inside each execution worker; the network front end is blocking.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s10">Page 4, sections 10–11</a></p>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s9">Page 4, sections 9–10</a></p>
       </article>
 
       <article class="qa" id="n3">
@@ -88,7 +88,7 @@
           <p>With edge-triggered, if you read only part of the available data, you get no further event, and the connection stalls forever. So you must read or write until <code>EAGAIN</code> every time, and the descriptors must be non-blocking. With level-triggered, the classic mistake is leaving <code>EPOLLOUT</code> registered on a socket or pipe that's idle: it's always writable, so the loop spins at 100% CPU.</p>
           <p>My execution loop is level-triggered. It drains each response pipe until <code>EAGAIN</code> anyway, and registers <code>EPOLLOUT</code> on a request pipe only while bytes are waiting to be written, clearing it when the write completes. Registering the request pipes with an empty mask still reports <code>EPOLLERR</code> and <code>EPOLLHUP</code>, which is how the loop notices a fork server dying.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s10">Page 4, section 10</a></p>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s9">Page 4, section 9</a></p>
       </article>
 
       <article class="qa" id="n4">
@@ -125,7 +125,7 @@
           <p>Two defences, and I use both: the server ignores SIGPIPE at start-up, and every socket write uses <code>send(..., MSG_NOSIGNAL)</code>, so the failure is just an <code>EPIPE</code> return code and the waiter thread closes the socket and releases its job reference. Writes are also looped, since <code>send</code> can write fewer bytes than asked, with a 10-second send timeout so a client that stops reading can't hold a waiter thread forever.</p>
           <p>What I don't do is detect the disconnect <em>while waiting</em>: a waiter sleeping on a condition variable isn't watching its socket. An epoll-based notifier would see <code>EPOLLRDHUP</code> and could cancel the wait.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s3">Page 4, section 3</a> · <a href="../explanations/06-part-1-network-ingestion.html#s9">Part 1, section 9</a></p>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s3">Page 4, section 3</a> · <a href="../explanations/06-part-1-network-ingestion.html#s9">Page 6, section 9</a></p>
       </article>
     </section>
 
@@ -143,7 +143,7 @@
           <p>From my project I'd keep the worker internals: compile once, persistent fork servers per program, CPU-time limits, a token comparator with problem-specific checkers, and blame rules separating infrastructure failures from user failures. I'd change the edges: a durable queue instead of in-process POSIX queues, a database instead of in-memory state, and pushing results through a pub/sub channel keyed by submission id instead of condition variables.</p>
           <p>Other concerns: separate queues per language or priority, contest traffic isolated from practice traffic, and rejudging when test data changes.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s7">Results, section 7</a></p>
+        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s7">Page 11, section 7</a></p>
       </article>
 
       <article class="qa" id="n8">
@@ -158,7 +158,7 @@
           <p><strong>WebSockets</strong> give a full-duplex channel, for interactive use such as collaborative editing, at the cost of more infrastructure.</p>
           <p>My server does long polling, one round: submit with <code>wait=true</code>, or <code>GET /api/tickets/&lt;id&gt;?wait=1</code>, and the response arrives when the verdict is published. For 500 clients on an 8.4-second job that was 501 requests, against about 2,100 for the original 2-second poll, estimated. If I wanted live progress, like "4,500 of 10,000 tests", I'd add SSE, since the server already records progress every 500 tests.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s9">Page 3, section 9</a></p>
+        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s10">Page 3, section 10</a></p>
       </article>
 
       <article class="qa" id="n9">
@@ -171,7 +171,7 @@
           <p>My system does both, at different points. Every buffer is bounded: two queues of 64, a job table of 100,000, 1,024 waiter threads, 2 MiB request bodies, 64 MiB of output per test. AI threads use a blocking send into the execution queue, so generation automatically slows to execution's pace. The master thread uses a non-blocking send and returns 503 when a queue is full, because blocking the only accepting thread would freeze everything. Waiters beyond the cap, or a full job table, also get 503.</p>
           <p>Sizing: a full execution queue of 64 jobs at about 0.45 jobs per second is roughly 141 seconds of backlog, so shedding beyond that is a reasonable choice. What's missing is a <code>Retry-After</code> header, and prioritisation, such as small jobs first.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s1">Part 2, section 1</a></p>
+        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s1">Page 7, section 1</a></p>
       </article>
 
       <article class="qa" id="n10">
@@ -184,7 +184,7 @@
           <p>My AI pool makes up to 3 attempts with 1-second and then 2-second backoff and a 120-second timeout each, so the worst case holds a thread for \(3 \times 120 + 1 + 2 = 363\) seconds. I don't add jitter; with 32 threads I'd add it. The call is idempotent from the system's point of view: it only writes two files in that ticket's directory, so a repeat simply overwrites them. And the job is enqueued for execution only after success, so a retry can't run a job twice.</p>
           <p>A lesson from the original: its queue was configured for 5 attempts with exponential backoff, but the worker caught every exception and stored it as the result, so the queue never saw a failure and never retried. Retry configuration only works if failures actually propagate.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/08-part-3-worker-pools.html#s2">Part 3, section 2</a></p>
+        <p class="review">Review: <a href="../explanations/08-part-3-worker-pools.html#s2">Page 8, section 2</a></p>
       </article>
 
       <article class="qa" id="n11">
@@ -200,7 +200,7 @@
           <p><strong>Routing.</strong> A status request can land on any API node, which is fine once state is shared.</p>
           <p>The execution worker itself scales out unchanged: each machine runs its own pool sized to its cores. What stays per-machine is exactly the fast path: fork servers and pipes.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s5">Part 2, section 5</a></p>
+        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s5">Page 7, section 5</a></p>
       </article>
 
       <article class="qa" id="n12">
@@ -215,7 +215,7 @@
           <p>Resources: fork failures, zombies, file descriptors in use, disk under the work directory, memory.</p>
           <p>And for any benchmark or latency alert, the clock that measured it. I learnt that when my laptop's sleep made wall-clock latencies meaningless.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/10-part-5-verdicts.html#s5">Part 5, section 5</a> · <a href="../explanations/11-results-and-takeaways.html#s1">Results, section 1</a></p>
+        <p class="review">Review: <a href="../explanations/10-part-5-verdicts.html#s5">Page 10, section 5</a> · <a href="../explanations/11-results-and-takeaways.html#s1">Page 11, section 1</a></p>
       </article>
     </section>
 

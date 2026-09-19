@@ -2,27 +2,20 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Concurrent Code Evaluation Server · Explanations</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Contents · Code Evaluation Server</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css">
 <style>
   .toc{ list-style:none; margin:0 0 32px; padding:0; border-left:2px solid var(--rule); }
   .toc li{ position:relative; padding:14px 0 14px 22px; border-bottom:1px solid var(--rule); max-width:none; margin:0; }
   .toc li::before{ content:''; position:absolute; left:-7px; top:22px; width:12px; height:12px; border-radius:50%; background:var(--paper); border:2px solid var(--accent); }
-  .toc li.pre::before{ border-color:var(--good); }
-  .toc li.ev::before{ border-color:var(--warn); }
   .toc a{ text-decoration:none; display:block; }
   .toc a:hover .name{ color:var(--accent); }
   .toc .num{ font-family:'IBM Plex Mono', ui-monospace, Menlo, monospace; font-size:11px; color:var(--accent); text-transform:uppercase; letter-spacing:.08em; display:block; margin-bottom:4px; }
-  .toc li.pre .num{ color:var(--good); }
-  .toc li.ev .num{ color:var(--warn); }
   .toc .name{ font-family:'Fraunces', Georgia, serif; font-size:19px; font-weight:600; color:var(--ink); }
   .toc .desc{ font-size:14.5px; color:var(--ink-soft); margin-top:4px; max-width:60ch; }
   h2.level{ font-size:15px; font-family:'IBM Plex Mono', ui-monospace, Menlo, monospace; text-transform:uppercase; letter-spacing:.08em; color:var(--ink-soft); margin:36px 0 10px; }
-  .legend{ display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin:16px 0 8px; }
-  .legend > div{ margin:0; font-size:14px; padding:12px 14px; }
-  .legend p{ margin:0; }
 </style>
 </head>
 <body>
@@ -30,76 +23,70 @@
   <header class="masthead">
     <div class="crumb"><span class="here">Explanations</span></div>
     <h1 class="title">Concurrent Code Evaluation Server</h1>
-    <p class="dek">A zero-to-hero course on this repository: a multi-threaded C server that stress-tests competitive-programming solutions. It starts from "what is a system call" and ends with fork servers, epoll, condition variables and the measured results. Read in order: each page uses only ideas the pages before it have built.</p>
+    <p class="dek">How this repository works, from nothing. Read the pages in order.</p>
   </header>
   <main>
 
-    <h2 class="level">Level 0 · Orientation</h2>
+    <section>
+      <h2>How these pages are built</h2>
+      <ul>
+        <li><strong>Every term is defined before it is used.</strong> Each definition is in a box with the term in blue. No page uses a term that a later page defines.</li>
+        <li><strong>Every definition uses only earlier terms.</strong> The <a href="glossary.html">glossary</a> lists all terms in the order they are defined, with the earlier terms each one depends on.</li>
+        <li><strong>Underlined words link to their definition.</strong> On each page, the first use of a term from an earlier page links back to it.</li>
+        <li><strong>Things are described as they are, with no analogies.</strong></li>
+        <li><strong>Assumed:</strong> you can read basic C or C++: variables, functions, loops, arrays, pointers, structs, <code>main</code>.</li>
+      </ul>
+      <p><code>python3 explanations/terms.py</code> checks the order, adds the links and rebuilds the glossary. Run it after editing any page; it lists every term used before its definition and exits with an error if there are any.</p>
+    </section>
+
+    <h2 class="level">The ideas</h2>
     <ol class="toc">
-      <li><a href="00-the-big-picture.html"><span class="num">Start here</span><span class="name">The big picture</span></a><div class="desc">The problem, one submission told as a story, the five layers, a map of the files, and every project term defined once.</div></li>
+      <li><a href="00-the-problem.html"><span class="num">Page 0</span><span class="name">The problem, and how to test for it</span></a><div class="desc">Programs, bytes, files; candidate, oracle, generator, seed; verdicts and blame; how likely a bug is to be found; comparing outputs by token; LLM-written references.</div></li>
+      <li><a href="01-processes-and-files.html"><span class="num">Page 1</span><span class="name">Processes, files, fork and exec</span></a><div class="desc">CPU, kernel, system calls; processes and fds; <code>fork</code>, copy-on-write, <code>exec</code>, <code>posix_spawn</code>, <code>dup2</code>; zombies; what runs before <code>main</code>, and LD_PRELOAD.</div></li>
+      <li><a href="02-ipc-and-signals.html"><span class="num">Page 2</span><span class="name">Pipes, queues, signals and limits</span></a><div class="desc">Blocking and pipes; signals and wait statuses; a pipe deadlock; memfd; POSIX message queues and backpressure; EINTR; rlimits; CPU time vs wall time; pidfd.</div></li>
+      <li><a href="03-threads-and-locks.html"><span class="num">Page 3</span><span class="name">Threads, locks and condition variables</span></a><div class="desc">Threads and stacks; race conditions; mutexes, lock order, rwlocks; condition variables and the lost wake-up; reference counts; thread pools; polling.</div></li>
+      <li><a href="04-network-and-event-loops.html"><span class="num">Page 4</span><span class="name">TCP, HTTP, framing and epoll</span></a><div class="desc">IP, ports, TCP; sockets; byte streams; receive timeouts; HTTP and JSON; length prefixes, delimiters and nonces; non-blocking fds; epoll and the event loop.</div></li>
     </ol>
 
-    <h2 class="level">Level 1 · Foundations</h2>
+    <h2 class="level">The system</h2>
     <ol class="toc">
-      <li class="pre"><a href="01-processes-and-files.html"><span class="num">Page 1</span><span class="name">Processes, files, fork and exec</span></a><div class="desc">System calls, file descriptors, fork and copy-on-write page tables, exec, posix_spawn, dup2, close-on-exec, exit statuses, zombies and orphans, and what runs before main() (LD_PRELOAD).</div></li>
-      <li class="pre"><a href="02-ipc-and-signals.html"><span class="num">Page 2</span><span class="name">Pipes, queues, signals and limits</span></a><div class="desc">Pipes and the deadlock that broke the original engine, memfd, POSIX message queues as a kernel bounded buffer, signals in threaded programs, EINTR, rlimits, CPU vs wall time, clocks, pidfd.</div></li>
-      <li class="pre"><a href="03-threads-and-locks.html"><span class="num">Page 3</span><span class="name">Threads, locks and condition variables</span></a><div class="desc">Races, mutexes, the four deadlock conditions and lock order, readers–writers locks, condition variables and the lost wake-up, reference counts, pool sizing, blocking vs busy-waiting.</div></li>
-      <li class="pre"><a href="04-network-and-event-loops.html"><span class="num">Page 4</span><span class="name">TCP, HTTP, framing and epoll</span></a><div class="desc">Layers, TCP vs UDP, the socket lifecycle and handshake, byte streams and partial sends, receive timeouts and slow clients, HTTP, nonce-delimited framing, non-blocking I/O, epoll and the event loop.</div></li>
-      <li class="pre"><a href="05-stress-testing.html"><span class="num">Page 5</span><span class="name">Stress testing: oracles, generators and verdicts</span></a><div class="desc">Detection probability \(1-(1-p)^n\), seeds and distinct inputs, token comparison and tolerance, blame and false verdicts, risks of LLM-written oracles.</div></li>
+      <li><a href="05-the-whole-system.html"><span class="num">Page 5</span><span class="name">The whole system, in one pass</span></a><div class="desc">The project's own words (ticket, job, task, waiter, fork server), one submission step by step, the five layers and where they live.</div></li>
+      <li><a href="06-part-1-network-ingestion.html"><span class="num">Page 6</span><span class="name">Network and ingestion</span></a><div class="desc">Start-up, the master thread's loop, reading a request safely, checking it, UUID tickets, the files, the send-or-fail queue call, waiters.</div></li>
+      <li><a href="07-part-2-state-and-queues.html"><span class="num">Page 7</span><span class="name">Queues and the job table</span></a><div class="desc">Backpressure between the queues, the 80-byte task, the hash table, two levels of lock, reference counts and eviction.</div></li>
+      <li><a href="08-part-3-worker-pools.html"><span class="num">Page 8</span><span class="name">Two separate worker pools</span></a><div class="desc">The AI thread's loop, retries and backoff, why libcurl must not use signals, the 4 MiB cap, the cores ÷ 2 execution pool, the isolation measurement.</div></li>
+      <li><a href="09-part-4-fuzzing-engine.html"><span class="num">Page 9</span><span class="name">The test engine</span></a><div class="desc">Compiling candidate first, fork servers, six pipes, the end-of-output line, the event loop, and the ≈2× faster tests.</div></li>
+      <li><a href="10-part-5-verdicts.html"><span class="num">Page 10</span><span class="name">Checking outputs and publishing the verdict</span></a><div class="desc">Growing buffers, the token comparison, the signal monitor, blame rules, and the broadcast to waiters.</div></li>
     </ol>
 
-    <h2 class="level">Level 2 · The system, layer by layer</h2>
+    <h2 class="level">The evidence</h2>
     <ol class="toc">
-      <li><a href="06-part-1-network-ingestion.html"><span class="num">Part 1</span><span class="name">Network and ingestion</span></a><div class="desc">Start-up, the accept loop line by line, reading a request safely, validation, UUID tickets, files on disk, the non-blocking queue send, and waiter threads.</div></li>
-      <li><a href="07-part-2-state-and-queues.html"><span class="num">Part 2</span><span class="name">Queues and the job state table</span></a><div class="desc">Backpressure and its cascade, the 80-byte task, the chained hash map, two tiers of locks, the refcount life of a job, eviction, and alternatives.</div></li>
-      <li><a href="08-part-3-worker-pools.html"><span class="num">Part 3</span><span class="name">Two decoupled worker pools</span></a><div class="desc">The AI thread loop, retries and backoff, why CURLOPT_NOSIGNAL is mandatory, the 4 MiB response cap, the cores ÷ 2 execution pool, and the isolation measurement.</div></li>
-      <li><a href="09-part-4-fuzzing-engine.html"><span class="num">Part 4</span><span class="name">The fuzzing engine</span></a><div class="desc">Fail-fast compiling, fork servers via a preloaded constructor, six pipes, the nonce trailer, the single-threaded epoll loop, and the ≈2× per-test speed-up.</div></li>
-      <li><a href="10-part-5-verdicts.html"><span class="num">Part 5</span><span class="name">Verification and the verdict publisher</span></a><div class="desc">Growable buffers, the token comparator, the signal monitor's rules, blame assignment, and the broadcast that wakes waiters.</div></li>
-    </ol>
-
-    <h2 class="level">Level 3 · Evidence</h2>
-    <ol class="toc">
-      <li class="ev"><a href="11-results-and-takeaways.html"><span class="num">Results</span><span class="name">Results, and what they support</span></a><div class="desc">Every measurement with its conditions, old vs new engine case by case, which comparisons are fair, the benchmark the laptop's sleep invalidated, and conclusions.</div></li>
-      <li class="ev"><a href="12-notes-corrected.html"><span class="num">Corrections</span><span class="name">Your notes, corrected</span></a><div class="desc">Every claim in the study-notes PDF that the code doesn't back, with the accurate version and where it's explained.</div></li>
+      <li><a href="11-results-and-takeaways.html"><span class="num">Page 11</span><span class="name">Results, and what they support</span></a><div class="desc">Every measurement with its conditions, the original version case by case, which comparisons are fair, and the benchmark spoiled by the laptop sleeping.</div></li>
+      <li><a href="12-notes-corrected.html"><span class="num">Page 12</span><span class="name">Your notes, corrected</span></a><div class="desc">Every claim in the study-notes PDF that the code doesn't back, with the accurate version.</div></li>
+      <li><a href="glossary.html"><span class="num">Glossary</span><span class="name">Every term, in order</span></a><div class="desc">All terms with the page that defines them and the earlier terms they depend on.</div></li>
     </ol>
 
     <section id="os">
       <h2>Where your OS lectures show up</h2>
-      <p>The green chips (<span class="lec">OS Lec 17</span>) on each page point to the CodeHelp OS notes in <code>core-cs/OS-Notes-Code-Help</code>. The lecture gives the textbook idea; the page shows it in real code.</p>
+      <p>The green chips (<span class="lec">OS Lec 17</span>) in section headings point to the CodeHelp OS notes in <code>core-cs/OS-Notes-Code-Help</code>.</p>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>Lecture</th><th>Topic</th><th>Where this project uses it</th></tr></thead>
+        <thead><tr><th>Lecture</th><th>Topic</th><th>Where</th></tr></thead>
         <tbody>
-          <tr><td>3, 15</td><td>process vs thread, multithreading</td><td><a href="01-processes-and-files.html#s2">1 §2</a>, <a href="03-threads-and-locks.html#s1">3 §1</a></td></tr>
-          <tr><td>4, 5</td><td>kernel, system calls (fork, exec, pipe, wait)</td><td><a href="01-processes-and-files.html#s1">1 §1–5</a>, <a href="02-ipc-and-signals.html#s1">2 §1</a></td></tr>
-          <tr><td>9, 10</td><td>process, PCB, process states and queues</td><td><a href="01-processes-and-files.html#s2">1 §2</a>, <a href="03-threads-and-locks.html#s9">3 §9</a></td></tr>
-          <tr><td>11</td><td>zombie and orphan processes</td><td><a href="01-processes-and-files.html#s9">1 §9</a></td></tr>
-          <tr><td>12–13</td><td>CPU scheduling</td><td><a href="02-ipc-and-signals.html#s8">2 §8</a> (CPU vs wall time under contention)</td></tr>
-          <tr><td>16</td><td>critical section, race condition, mutex</td><td><a href="03-threads-and-locks.html#s2">3 §2–3</a></td></tr>
-          <tr><td>17</td><td>condition variables, semaphores</td><td><a href="03-threads-and-locks.html#s6">3 §6</a>, <a href="07-part-2-state-and-queues.html#s4">Part 2 §4</a></td></tr>
-          <tr><td>18</td><td>producer–consumer (bounded buffer)</td><td><a href="02-ipc-and-signals.html#s4">2 §4</a>, <a href="07-part-2-state-and-queues.html#s1">Part 2 §1</a></td></tr>
-          <tr><td>19</td><td>readers–writers</td><td><a href="03-threads-and-locks.html#s5">3 §5</a>, <a href="07-part-2-state-and-queues.html#s3">Part 2 §3</a></td></tr>
-          <tr><td>20–22</td><td>dining philosophers, deadlock conditions, prevention</td><td><a href="03-threads-and-locks.html#s4">3 §4</a></td></tr>
-          <tr><td>26, 28</td><td>paging, virtual memory</td><td><a href="01-processes-and-files.html#s4">1 §4</a> (copy-on-write fork)</td></tr>
+          <tr><td>3, 15</td><td>process vs thread</td><td><a href="01-processes-and-files.html#s2">1 §2</a>, <a href="03-threads-and-locks.html#s1">3 §1</a></td></tr>
+          <tr><td>4, 5</td><td>kernel, system calls (fork, exec, pipe, wait)</td><td><a href="01-processes-and-files.html#s1">1 §1, §4–6</a>, <a href="02-ipc-and-signals.html#s1">2 §1</a></td></tr>
+          <tr><td>9, 10</td><td>processes and their states</td><td><a href="01-processes-and-files.html#s2">1 §2</a>, <a href="03-threads-and-locks.html#s10">3 §10</a></td></tr>
+          <tr><td>11</td><td>zombie and orphan processes</td><td><a href="01-processes-and-files.html#s10">1 §10</a>, <a href="02-ipc-and-signals.html#s3">2 §3</a></td></tr>
+          <tr><td>12–13</td><td>CPU scheduling</td><td><a href="02-ipc-and-signals.html#s9">2 §9</a></td></tr>
+          <tr><td>16</td><td>critical section, race condition, mutex</td><td><a href="03-threads-and-locks.html#s3">3 §3–4</a></td></tr>
+          <tr><td>17</td><td>condition variables</td><td><a href="03-threads-and-locks.html#s7">3 §7</a>, <a href="07-part-2-state-and-queues.html#s4">7 §4</a></td></tr>
+          <tr><td>18</td><td>producer–consumer</td><td><a href="02-ipc-and-signals.html#s6">2 §6</a>, <a href="03-threads-and-locks.html#s9">3 §9</a>, <a href="07-part-2-state-and-queues.html#s1">7 §1</a></td></tr>
+          <tr><td>19</td><td>readers–writers</td><td><a href="03-threads-and-locks.html#s6">3 §6</a>, <a href="07-part-2-state-and-queues.html#s4">7 §4</a></td></tr>
+          <tr><td>20–22</td><td>deadlock</td><td><a href="02-ipc-and-signals.html#s4">2 §4</a>, <a href="03-threads-and-locks.html#s5">3 §5</a></td></tr>
+          <tr><td>26, 28</td><td>paging, virtual memory</td><td><a href="01-processes-and-files.html#s5">1 §5</a></td></tr>
         </tbody>
       </table></div>
-    </section>
-
-    <section>
-      <h2>How to read the boxes</h2>
-      <div class="legend">
-        <div class="plain"><span class="box-label">Plain idea</span><p>The intuition in everyday words, before the precise version.</p></div>
-        <div class="callout impl"><span class="box-label">In the code / Be careful / Correction</span><p>What <code>src/</code> actually does, claims that would be wrong, and fixes to the study notes.</p></div>
-        <div class="callout fix"><span class="box-label">Bug found / fixed</span><p>Problems met in the original engine or while measuring, and how they were fixed.</p></div>
-        <div class="callout result"><span class="box-label">Result</span><p>Numbers from <code>bench/results/</code> and the unit tests.</p></div>
-        <div class="worked"><span class="box-label">Worked example</span><p>A formula or mechanism run by hand on small numbers.</p></div>
-      </div>
-      <p>Every page ends with <strong>Check yourself</strong> questions. For interview drilling after the course, see the Q&amp;A bank in <a href="../test/index.html"><code>test/</code></a>.</p>
+      <p>For interview practice after reading, see the question bank in <a href="../test/index.html"><code>test/</code></a>.</p>
     </section>
   </main>
 </div>
-<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
-<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
-<script defer src="render.js"></script>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 </body>
 </html>

@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Part 4: The Fuzzing Engine · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>9 · The test engine · Code Evaluation Server</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <link rel="stylesheet" href="style.css">
@@ -12,203 +12,181 @@
 <script defer src="render.js"></script>
 </head>
 <body>
-<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="offline-note">Formulas are drawn by KaTeX, which loads from the internet. Without a connection they show as raw text.</div>
 <div class="page">
   <header class="masthead">
-    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Part 4 · Fuzzing engine</span></div>
-    <span class="stage-tag">Level 2 · Part 4 of 5</span>
-    <h1 class="title">The fuzzing engine</h1>
-    <p class="dek">What one execution thread does with one job: compile three programs, start each exactly once as a fork server, then stream thousands of tests through six non-blocking pipes with a single-threaded epoll loop. This is where the ≈2× per-test speed-up comes from.</p>
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">9 · The test engine</span></div>
+    <span class="stage-tag">Page 9 of 12 · Layer 4 of 5</span>
+    <h1 class="title">The test engine</h1>
+    <p class="dek">What one execution thread does with one job: compile three programs, start each once as a fork server, then run thousands of tests through six non-blocking pipes with one event loop. This is where the ≈2× faster tests come from.</p>
+    <p class="defines"><span class="box-label">Defines</span><a href="#t-fuzzing">Fuzzing</a>, <a href="#t-median">Median</a>, <a href="#t-trailer">Trailer</a></p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>posix_spawn, dup2, close-on-exec, wait statuses and LD_PRELOAD from <a href="01-processes-and-files.html#s6">page 1, sections 6–10</a> · pipes, memfd, rlimits, timers and pidfd from <a href="02-ipc-and-signals.html#s1">page 2</a> · framing, non-blocking fds and epoll from <a href="04-network-and-event-loops.html#s7">page 4, sections 7–11</a> · seeds from <a href="05-stress-testing.html#s4">page 5, section 4</a>.</div>
-
     <section id="s0">
-      <div class="spec-quote">
-        <span class="box-label">Architecture brief · Fuzzing Engine</span>
-        <blockquote>"The engine compiles the candidate, oracle, and generator C++ binaries sequentially. It uses LD_PRELOAD constructors to create persistent fork servers, eliminating per-test exec overhead. A single-threaded epoll loop streams data across six non-blocking pipes."</blockquote>
-      </div>
+      <p class="def"><dfn id="t-fuzzing">Fuzzing</dfn> Running a <a class="tref" href="00-the-problem.html#t-program">program</a> on many generated <a class="tref" href="00-the-problem.html#t-input">inputs</a> to find ones that make it fail. <a class="tref" href="00-the-problem.html#t-stress-testing">Stress testing</a> is fuzzing with an <a class="tref" href="00-the-problem.html#t-oracle">oracle</a> to check the answers. The project's design notes call this layer the "fuzzing engine".</p>
     </section>
 
     <section id="s1">
-      <h2>1. Compiling, fail-fast</h2>
-      <p><code>run_job</code> first sets the job to <code>COMPILING</code> and calls <code>compile_one</code> for each role, in the order <strong>candidate, oracle, generator</strong>:</p>
+      <h2>1. Compiling, candidate first</h2>
+      <p><code>run_job</code> in <code>src/engine.c</code> sets the <a class="tref" href="05-the-whole-system.html#t-job">job</a>'s state to <code>COMPILING</code> and calls <code>compile_one</code> for each program, in the order <a class="tref" href="00-the-problem.html#t-candidate">candidate</a>, oracle, <a class="tref" href="00-the-problem.html#t-generator">generator</a>:</p>
       <pre class="code"><code>posix_spawn_file_actions_addopen(&amp;fa, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
 posix_spawn_file_actions_addopen(&amp;fa, STDERR_FILENO, log, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-posix_spawn_file_actions_adddup2(&amp;fa, STDERR_FILENO, STDOUT_FILENO);  /* both into the log */
+posix_spawn_file_actions_adddup2(&amp;fa, STDERR_FILENO, STDOUT_FILENO);  /* both go to the log file */
 char *argv[] = {"g++", "-O2", "-std=gnu++17", "-pipe", "-o", bin, src, NULL};
 posix_spawnp(&amp;pid, "g++", &amp;fa, NULL, argv, environ);
-if (wait_pid_timeout(pid, timeout_ms, &amp;status)) return 2;             /* 60 s limit */
+if (wait_pid_timeout(pid, timeout_ms, &amp;status)) return 2;             /* at most 60 s */
 return (WIFEXITED(status) &amp;&amp; WEXITSTATUS(status) == 0) ? 0 : 1;</code></pre>
       <ul>
-        <li><strong>Candidate first</strong>: a submission with a syntax error fails after one compile instead of three. That's the most common failure, and it frees the thread fastest.</li>
-        <li><strong><code>posix_spawnp</code></strong>, not fork: the server is multi-threaded (page 1, section 6). stdin is <code>/dev/null</code>, and stdout and stderr go to <code>X.compile.log</code>.</li>
-        <li><strong>A timed wait</strong> through a pidfd (page 2, section 9), killing <code>g++</code> after 60 s (<code>CC_COMPILE_TIMEOUT_MS</code>). Template-heavy code can make compilers run very long.</li>
-        <li>A candidate failure is <code>COMPILE_ERROR</code>; an oracle or generator failure is <code>REFERENCE_ERROR</code>. Either way the first 2,000 bytes of the log go into the result.</li>
+        <li><strong>Candidate first</strong> (<a class="tref" href="06-part-1-network-ingestion.html#t-fail-fast">fail fast</a>): a <a class="tref" href="05-the-whole-system.html#t-submission">submission</a> with a syntax error fails after one <a class="tref" href="00-the-problem.html#t-compiler">compile</a> instead of three. That is the most common failure, and this frees the <a class="tref" href="03-threads-and-locks.html#t-thread">thread</a> soonest.</li>
+        <li><strong><code>posix_spawnp</code>, not <code>fork</code></strong>, because the <a class="tref" href="00-the-problem.html#t-server">server</a> has many threads (page 3). <code>g++</code> gets <code>/dev/null</code> as <a class="tref" href="01-processes-and-files.html#t-stdin">stdin</a>, and its <a class="tref" href="01-processes-and-files.html#t-stdout">stdout</a> and <a class="tref" href="01-processes-and-files.html#t-stderr">stderr</a> go to a log <a class="tref" href="00-the-problem.html#t-file">file</a>.</li>
+        <li><strong>A timed wait with a <a class="tref" href="02-ipc-and-signals.html#t-pidfd">pidfd</a></strong> (page 2): <code>g++</code> is sent SIGKILL after 60 s. Some C++ code makes the compiler run for a very long time.</li>
+        <li>A candidate that fails to compile gets <code>COMPILE_ERROR</code>; an oracle or generator that fails gets <code>REFERENCE_ERROR</code>. Either way the first 2,000 <a class="tref" href="00-the-problem.html#t-byte">bytes</a> of the compiler's log go into the result.</li>
       </ul>
-      <div class="callout result">
-        <span class="box-label">Result · compile share of a job (a+b)</span>
-        <p>All three compiles: 463 ms (median). A 10,000-test job takes 4.36 s end to end, so compiling is \(0.463 / 4.36 \approx 11\%\) of it. At 100 tests (0.51 s) it's about 91%. Compiling in parallel would shorten short jobs, at the cost of briefly using three cores on a thread budgeted for two. It hasn't been measured.</p>
-      </div>
+      <p class="def"><dfn id="t-median" data-also="medians">Median</dfn> The middle value when measurements are sorted. Unlike the average, one unusually slow run barely changes it.</p>
+      <div class="callout result"><span class="box-label">Result · how much of a job is compiling (adding two numbers)</span><p>All three compiles: 463 ms (median). A 10,000-test job takes 4.36 s in total, so compiling is \(0.463 / 4.36 \approx 11\%\) of it. At 100 <a class="tref" href="00-the-problem.html#t-test">tests</a> (0.51 s) it is about 91%. Compiling the three in parallel would shorten short jobs, at the cost of briefly using three <a class="tref" href="01-processes-and-files.html#t-core">cores</a> on a thread planned for two. Not measured.</p></div>
     </section>
 
     <section id="s2">
-      <h2>2. Why not fork + exec on every test?</h2>
-      <p>The original engine ran generator, candidate and oracle with fork + exec on <em>every</em> test. Every exec of a C++ program repeats the same start-up work (page 1, section 10): map the binary, run the dynamic loader, map and relocate <code>libc</code> and <code>libstdc++</code>, run their constructors, then the program's own initialisers. None of it depends on the test.</p>
-      <p>A <em class="term">fork server</em> does that start-up <em>once</em>. After exec, a preloaded constructor waits for tests. For each test it forks, and the child, whose libraries are already loaded, goes straight on to the program's static initialisers and <code>main()</code>. The fuzzer AFL made this technique well known.</p>
+      <h2>2. Why not fork + exec for every test?</h2>
+      <p>The original version started the generator, candidate and oracle with <code>fork</code> + <code>exec</code> on every test. Every <code>exec</code> of a C++ program repeats the same start-up (page 1, section 11): load the <a class="tref" href="00-the-problem.html#t-binary">binary</a>, run the <a class="tref" href="01-processes-and-files.html#t-dynamic-loader">dynamic loader</a>, load <code>libc</code> and <code>libstdc++</code>, run their <a class="tref" href="01-processes-and-files.html#t-constructor-function">constructor functions</a>. None of it depends on the test.</p>
+      <p>A <a class="tref" href="05-the-whole-system.html#t-fork-server">fork server</a> does that start-up once. After <code>exec</code>, the constructor function from <a class="tref" href="01-processes-and-files.html#t-ld-preload">LD_PRELOAD</a> waits for tests. For each test it <a class="tref" href="01-processes-and-files.html#t-fork">forks</a>, and the <a class="tref" href="01-processes-and-files.html#t-child">child</a>, whose libraries are already loaded, goes straight on to the program's <a class="tref" href="01-processes-and-files.html#t-static-initialiser">static initialisers</a> and <code>main()</code>.</p>
       <div class="tbl-wrap"><table>
-        <caption>Per-test process work (a+b, three programs per test)</caption>
-        <thead><tr><th></th><th>Original engine</th><th>Fork servers</th></tr></thead>
+        <caption>Work per test (three programs per test)</caption>
+        <thead><tr><th></th><th>Original version</th><th>Fork servers</th></tr></thead>
         <tbody>
-          <tr><td>exec + dynamic loading</td><td>3 per test</td><td>3 per <em>job</em></td></tr>
-          <tr><td>fork</td><td>3 per test</td><td>3 per test</td></tr>
-          <tr><td>fresh globals per test</td><td>yes</td><td>yes (a fresh child)</td></tr>
-          <tr class="hi"><td>measured cost per test</td><td>≈ 0.85 ms</td><td>≈ 0.39 ms</td></tr>
+          <tr><td><code>exec</code> + dynamic loading</td><td>3 per test</td><td>3 per job</td></tr>
+          <tr><td><code>fork</code></td><td>3 per test</td><td>3 per test</td></tr>
+          <tr><td>fresh global variables each test</td><td>yes</td><td>yes (a fresh child)</td></tr>
+          <tr><td>measured cost per test</td><td>≈ 0.85 ms</td><td>≈ 0.39 ms</td></tr>
         </tbody>
       </table></div>
-      <div class="eq">
-        \[ \text{per-test cost} \approx \frac{T_{10{,}000} - T_{100}}{10{,}000 - 100} \]
-        <p class="note">\(T_n\) is the median end-to-end time of an a+b job with \(n\) tests. Subtracting the 100-test time cancels the fixed costs (compiling, starting processes, HTTP) that both runs share.</p>
+      <div class="eq">\[ \text{cost per test} \approx \frac{T_{10{,}000} - T_{100}}{10{,}000 - 100} \]<p class="note">\(T_n\) is the median total time of a job of adding two numbers with <em>n</em> tests. Subtracting the 100-test time removes the costs both runs share once (compiling, starting <a class="tref" href="01-processes-and-files.html#t-process">processes</a>, <a class="tref" href="04-network-and-event-loops.html#t-http">HTTP</a>), leaving the cost of each extra test.</p></div>
+      <div class="worked"><span class="box-label">Worked example · the two costs</span>
+        <p>Original (its loop limit changed to 10,000; same <a class="tref" href="05-the-whole-system.html#t-container">container</a>, same programs): \((8.97 - 0.55) / 9{,}900 \approx 0.850\) ms per test.</p>
+        <p>Fork servers: \((4.36 - 0.51) / 9{,}900 \approx 0.389\) ms per test.</p>
+        <p>Ratio \(0.850 / 0.389 \approx 2.2\). A whole 10,000-test job: \(8.97 / 4.36 \approx 2.06\) times faster, 51% less time.</p>
       </div>
-      <div class="worked">
-        <span class="box-label">Worked example · the two slopes</span>
-        <p><strong>Original</strong> (loop bound patched to 10,000; same container, same programs): \((8.97 - 0.55) / 9{,}900 \approx 0.850\) ms per test.</p>
-        <p><strong>Fork servers:</strong> \((4.36 - 0.51) / 9{,}900 \approx 0.389\) ms per test.</p>
-        <p>Ratio \(0.850 / 0.389 \approx 2.2\times\). End to end at 10,000 tests: \(8.97 / 4.36 \approx 2.06\times\) faster, or 51% less time.</p>
-      </div>
-      <div class="callout impl">
-        <span class="box-label">Be careful · what the 2.2× does and doesn't mean</span>
-        <p>It's a two-point fit per engine: medians of 5 runs at 100 tests and 3 at 10,000, on one machine (4 vCPUs, arm64). The engines also differ in more than fork servers: 64 KiB pipes and a wall-clock alarm in the old one, memfds, CPU-time limits and a nonce trailer in the new. So "about 2× faster per test on a trivial program, mostly from removing per-test exec" is supported, and "2.2× faster" as a universal constant isn't. On heavier programs the gap shrinks: sort-1000 costs 964 µs per test in the new engine, most of it the O(n²) oracle.</p>
-      </div>
-      <p><strong>Why not skip fork too, and run all tests in one process?</strong> Three reasons, from the study notes, all correct:</p>
-      <ul>
-        <li><strong>Leftover state.</strong> Competitive-programming code uses globals (<code>int dp[100005];</code>) and rarely resets them. Test 2 would see test 1's leftovers. A fresh fork per test starts from clean globals.</li>
-        <li><strong>Per-test limits.</strong> Time, memory and crash status are per process. One process running 1,000 tests can't tell you <em>which</em> test looped or crashed.</li>
-        <li><strong>Real end of file.</strong> <code>while (cin &gt;&gt; x)</code> needs stdin to end after each test.</li>
-      </ul>
+      <div class="callout impl"><span class="box-label">Be careful · what the 2.2 does and doesn't mean</span><p>It comes from two job sizes per version, medians of 5 runs at 100 tests and 3 at 10,000, on one machine. The two versions also differ in more than fork servers: 64 <a class="tref" href="00-the-problem.html#t-kib">KiB</a> <a class="tref" href="02-ipc-and-signals.html#t-pipe">pipes</a> and a wall-time alarm in the original; <a class="tref" href="02-ipc-and-signals.html#t-memfd">memfds</a>, CPU-time limits and the <a class="tref" href="04-network-and-event-loops.html#t-nonce">nonce</a> marker here. So "about 2× faster per test on a trivial program, mostly from removing the <code>exec</code> per test" is supported; "2.2× faster" as a general rule is not. On heavier programs the gap shrinks: sorting 1,000 numbers against an <a class="tref" href="00-the-problem.html#t-big-o">O(n²)</a> oracle costs 964 µs per test here, mostly the oracle's own work.</p></div>
+      <p>Why not go further and run all tests inside one process, with no <code>fork</code> at all? Three reasons:</p>
+      <ol>
+        <li><strong>Leftover state.</strong> Competitive-programming code uses global arrays (<code>int dp[100005];</code>) and rarely resets them. Test 2 would see test 1's leftovers. A fresh child per test starts from clean globals.</li>
+        <li><strong>Limits and <a class="tref" href="00-the-problem.html#t-crash">crashes</a> are per process.</strong> One process running 1,000 tests can't tell you which test looped or crashed.</li>
+        <li><strong>A real <a class="tref" href="01-processes-and-files.html#t-eof">EOF</a>.</strong> <code>while (cin &gt;&gt; x)</code> needs stdin to end after each test.</li>
+      </ol>
     </section>
 
     <section id="s3">
       <h2>3. Inside a fork server</h2>
-      <p>The execution thread starts each binary with <code>posix_spawn</code>, adding <code>LD_PRELOAD=/app/lib/libccfs.so</code> and four variables: the nonce, time limit, memory limit and output limit. Before the program's own code runs, the constructor <code>cc_forkserver_init</code> in <code>src/forkserver.c</code> does this:</p>
-      <pre class="code"><code>if (!getenv("CC_FS_NONCE")) return;          /* not under the judge: behave normally       */
-read limits; unsetenv(CC_FS_*, LD_PRELOAD);  /* the program's own children stay normal     */
-prctl(PR_SET_PDEATHSIG, SIGKILL);            /* die if the worker dies (no orphans)        */
-write(4, "---READY-&lt;nonce&gt;---\n");              /* tell the worker it's alive                 */
+      <p>The <a class="tref" href="05-the-whole-system.html#t-execution-pool">execution thread</a> starts each binary with <code>posix_spawn</code>, adding <code>LD_PRELOAD=/app/lib/libccfs.so</code> and four <a class="tref" href="01-processes-and-files.html#t-environment-variable">environment variables</a>: the nonce, the <a class="tref" href="00-the-problem.html#t-time-limit">time limit</a>, the <a class="tref" href="00-the-problem.html#t-memory-limit">memory limit</a> and the <a class="tref" href="00-the-problem.html#t-output-limit">output limit</a>. Before any of the program's own code runs, the constructor function <code>cc_forkserver_init</code> in <code>src/forkserver.c</code> does this (shortened):</p>
+      <pre class="code"><code>if (!getenv("CC_FS_NONCE")) return;          /* not started by the server: act normally    */
+read the limits; unsetenv(CC_FS_*, LD_PRELOAD); /* programs this one starts stay normal     */
+prctl(PR_SET_PDEATHSIG, SIGKILL);            /* end if the execution thread's process ends  */
+write(4, "---READY-&lt;nonce&gt;---\n");              /* "I am running"                            */
 for (;;) {
-    read uint32 len from fd 3                /* EOF: _exit(0), the job is over             */
-    in  = memfd holding the len bytes of stdin, rewound to 0
+    read a 4-byte length from fd 3           /* EOF: _exit(0), the job is over             */
+    in  = a memfd holding that many bytes of input, offset back at 0
     out = memfd_create(); err = memfd_create();
     pid = fork();
     if (pid == 0) {                          /* ---- the test's child ----                 */
         prctl(PR_SET_PDEATHSIG, SIGKILL);
         dup2(in, 0); dup2(out, 1); dup2(err, 2); close the rest;
-        setrlimit(RLIMIT_AS = ML, RLIMIT_FSIZE = 64 MiB, RLIMIT_CPU = ceil(TL)+1 s, RLIMIT_CORE = 0);
-        setitimer(ITIMER_PROF, TL + 50 ms);  /* timers aren't inherited: set in the child  */
+        setrlimit(RLIMIT_AS = memory limit, RLIMIT_FSIZE = 64 MiB, RLIMIT_CPU = limit in whole s + 1, RLIMIT_CORE = 0);
+        setitimer(ITIMER_PROF, limit + 50 ms);  /* timers aren't copied by fork: set here  */
         return;                              /* on into static initialisers and main()     */
     }
-    wait with pidfd + poll; SIGKILL after 2*TL + 200 ms; wait4 for status and rusage
+    wait with a pidfd and poll(); SIGKILL after 2 × limit + 200 ms; wait4 for the wait status and CPU time
     bad_alloc = stderr contains "std::bad_alloc"
     sendfile(out -&gt; fd 4); write "---EOF-&lt;nonce&gt;--- status timed_out cpu_us wall_us maxrss_kb bad_alloc\n"
 }</code></pre>
-      <p>The key line is <code>return</code>. The child leaves the constructor as if nothing had happened, and the loader carries on: C++ static initialisers, then <code>main()</code>. When <code>main</code> returns, <code>exit</code> flushes <code>std::cout</code> into the stdout memfd. The parent never sees the child's code. It only sees an exit status, CPU time and the bytes in a memfd.</p>
-      <div class="callout impl">
-        <span class="box-label">In the code · details that keep a fork server correct</span>
+      <p>The key line is <code>return</code>. The child leaves the constructor function as if nothing had happened, and the dynamic loader carries on: static initialisers, then <code>main()</code>. When <code>main</code> returns, the C++ library writes out whatever <code>std::cout</code> still holds, into the stdout memfd. The fork server never sees the child's code; it only sees a <a class="tref" href="02-ipc-and-signals.html#t-wait-status">wait status</a>, <a class="tref" href="02-ipc-and-signals.html#t-cpu-time">CPU time</a>, and the bytes in a memfd.</p>
+      <div class="callout impl"><span class="box-label">Details that keep a fork server correct</span>
         <ul>
-          <li><strong>No stdio in the fork server.</strong> It uses only <code>read</code>, <code>write</code> and <code>snprintf</code> into its own buffers. Output buffered by <code>printf</code> before a fork is copied into every child and printed again when each one exits. The original engine showed exactly this: with its stdout redirected, its start-up banner appeared once per ticket, 25 times in 25 tickets.</li>
-          <li><strong>Fresh state per test.</strong> Regression case <code>global-state-fresh-per-test</code> increments a global counter and adds it to the answer. It passes 2,000 tests only because each test starts from a freshly forked copy. <code>reads-until-eof</code> passes because each child's stdin is a memfd with a real end.</li>
-          <li><strong>A statically linked program ignores <code>LD_PRELOAD</code></strong> and never becomes a fork server. The engine would report "did not start as fork servers" after 5 s. The compile command never links statically, so this can't happen with the server's own binaries.</li>
-          <li><strong>Not a sandbox.</strong> Limits cap time, memory and output, but a test program can still read files or open network connections. The README says so.</li>
+          <li><strong>No <code>printf</code> in the fork server.</strong> <code>printf</code> keeps text in a <a class="tref" href="01-processes-and-files.html#t-buffer">buffer</a> inside the process before writing it. A <code>fork</code> copies that buffer into every child, and each child writes it again when it ends. The fork server uses only <code>write</code> and its own arrays. The original version showed exactly this bug: its start-up line appeared once per submission, 25 times after 25 submissions.</li>
+          <li><strong>Fresh state per test.</strong> Test case <code>global-state-fresh-per-test</code> adds 1 to a global counter and prints it with the answer. It passes 2,000 tests only because each test starts from a fresh copy. <code>reads-until-eof</code> passes because each child's stdin is a memfd with a real end.</li>
+          <li><strong>A statically linked program</strong> (all libraries copied into the binary) ignores LD_PRELOAD and never becomes a fork server. The engine would report "did not start as fork servers" after 5 s. The server never compiles that way.</li>
+          <li><strong>Not a <a class="tref" href="05-the-whole-system.html#t-sandbox">sandbox</a></strong>: limits cap time, <a class="tref" href="00-the-problem.html#t-memory">memory</a> and <a class="tref" href="00-the-problem.html#t-output">output</a>, but a test program can still read files or use the <a class="tref" href="04-network-and-event-loops.html#t-network">network</a>.</li>
         </ul>
       </div>
     </section>
 
     <section id="s4">
-      <h2>4. Six pipes, hub and spoke</h2>
-      <p>The execution thread is the hub; the three fork servers are spokes. They never talk to each other directly. Each fork server has two one-way pipes: a <strong>request</strong> pipe the worker writes (fd 3 in the fork server) and a <strong>response</strong> pipe the worker reads (fd 4). Three fork servers make six pipes.</p>
+      <h2>4. Six pipes</h2>
+      <p>The execution thread is in the middle; the three fork servers never talk to each other. Each fork server has two pipes: a request pipe the thread writes (<a class="tref" href="01-processes-and-files.html#t-fd">fd</a> 3 in the fork server) and a response pipe the thread reads (fd 4). Three fork servers, six pipes.</p>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Pipe</th><th>Carries</th><th>Framing</th></tr></thead>
         <tbody>
-          <tr><td>worker → generator</td><td>one seed per test, as text</td><td>4-byte length + bytes</td></tr>
-          <tr><td>generator → worker</td><td>the generated test input</td><td>output + nonce trailer</td></tr>
-          <tr><td>worker → oracle</td><td>the test input</td><td>4-byte length + bytes</td></tr>
-          <tr><td>oracle → worker</td><td>expected output</td><td>output + nonce trailer</td></tr>
-          <tr><td>worker → candidate</td><td>the test input</td><td>4-byte length + bytes</td></tr>
-          <tr><td>candidate → worker</td><td>candidate output</td><td>output + nonce trailer</td></tr>
+          <tr><td>thread → generator</td><td>one <a class="tref" href="00-the-problem.html#t-seed">seed</a> per test, as text</td><td><a class="tref" href="04-network-and-event-loops.html#t-length-prefix">length prefix</a></td></tr>
+          <tr><td>generator → thread</td><td>the test's input</td><td>output, then the nonce marker</td></tr>
+          <tr><td>thread → oracle</td><td>the test's input</td><td>length prefix</td></tr>
+          <tr><td>oracle → thread</td><td>the expected output</td><td>output, then the nonce marker</td></tr>
+          <tr><td>thread → candidate</td><td>the test's input</td><td>length prefix</td></tr>
+          <tr><td>candidate → thread</td><td>the candidate's output</td><td>output, then the nonce marker</td></tr>
         </tbody>
       </table></div>
-      <p><code>spawn_fsrv</code> sets each pair up carefully:</p>
+      <p><code>spawn_fsrv</code> sets up each pair:</p>
       <ol>
-        <li><code>pipe2(req, O_CLOEXEC)</code> and <code>pipe2(resp, O_CLOEXEC)</code>, so no other job's spawn inherits them (page 1, section 8);</li>
-        <li><code>lift_fd</code> moves the child's ends above fd 4, so the <code>dup2</code>s onto 3 and 4 can't clobber each other;</li>
-        <li><code>F_SETPIPE_SZ</code> to 1 MiB on the worker's ends (<code>CC_PIPE_SIZE</code>), so a large test moves in fewer wake-ups;</li>
-        <li><code>posix_spawn</code> with stdin/stdout/stderr on <code>/dev/null</code> and the pipes dup'd onto 3 and 4. The environment contains only <code>LD_PRELOAD</code>, the four limits and <code>PATH</code>, never the server's own environment (and so never <code>GEMINI_API_KEY</code>);</li>
-        <li>close the child's ends in the worker, and set <code>O_NONBLOCK</code> on the worker's ends.</li>
+        <li><code>pipe2(p, O_CLOEXEC)</code>, so no other job's program keeps them;</li>
+        <li><code>lift_fd</code> moves the child's ends to fd 10 or above. The child's ends are then placed onto fds 3 and 4 with <code>dup2</code>, request first. If the response pipe happened to be fd 3, the first <code>dup2</code> would close it before the second one used it;</li>
+        <li><code>F_SETPIPE_SZ</code> to 1 MiB on the thread's ends, so a large test moves in fewer steps;</li>
+        <li><code>posix_spawn</code> with stdin, stdout and stderr on <code>/dev/null</code> and the pipes on fds 3 and 4. The environment holds only LD_PRELOAD, the four limits and <a class="tref" href="01-processes-and-files.html#t-path-variable">PATH</a>, never the server's own environment, so never the <a class="tref" href="08-part-3-worker-pools.html#t-api-key">API key</a>;</li>
+        <li>close the child's ends in the server, and make the thread's ends <a class="tref" href="04-network-and-event-loops.html#t-non-blocking">non-blocking</a>.</li>
       </ol>
-      <div class="callout impl">
-        <span class="box-label">Be careful · "streams I/O between the programs"</span>
-        <p>Every byte goes <em>through</em> the execution thread. Generator output lands in a buffer, is copied once into a request frame, and that same frame is written to both the oracle and the candidate. "The worker streams each generated test to the oracle and candidate over pipes" is accurate. "The generator's pipe is connected to the candidate" isn't. The brief's original "five pipes" assumed the generator needs no input, but a fork server needs a request for every test, and the seed has to reach it somehow. Hence six.</p>
-      </div>
+      <p>Every byte passes through the execution thread. The generator's output lands in a buffer, is copied once into a request, and that same request is written to both the oracle and the candidate.</p>
     </section>
 
     <section id="s5">
-      <h2>5. Reading a trailer</h2>
-      <div class="worked">
-        <span class="box-label">Worked example · decoding one response</span>
+      <h2>5. Reading the end-of-output line</h2>
+      <p class="def"><dfn id="t-trailer" data-also="trailers">Trailer</dfn> The line a fork server writes after each test's output: <code>---EOF-&lt;nonce&gt;---</code> followed by six numbers describing how the test program ended.</p>
+      <div class="worked"><span class="box-label">Worked example · decoding one response</span>
         <p>Nonce <code>3f9ac21b77e04d15</code>. The candidate's response pipe delivers:</p>
-<pre class="code"><code>1500002
+        <pre class="code"><code>1500002
 ---EOF-3f9ac21b77e04d15--- 256 0 812 1934 3120 0</code></pre>
-        <p>Everything before the marker, <code>1500002\n</code>, is the program's output (8 bytes). Then the fields: wait status 256, so <code>WIFEXITED</code> is true and \(256 / 256 = 1\) is the exit code; not timed out; 812 µs of CPU; 1,934 µs of wall time; 3,120 KiB peak memory; no <code>bad_alloc</code>. Even with a correct answer, the verdict is RUNTIME_ERROR, "exited with code 1" (Part 5).</p>
+        <p>Everything before the marker, <code>1500002\n</code>, is the program's output (8 bytes). Then: wait status 256, so <code>WIFEXITED</code> is true and the <a class="tref" href="00-the-problem.html#t-exit-code">exit code</a> is \(256 / 256 = 1\); not killed by the backstop; 812 µs of CPU time; 1,934 µs of <a class="tref" href="02-ipc-and-signals.html#t-wall-time">wall time</a>; at most 3,120 KiB of memory used; no <code>std::bad_alloc</code>. Even with a correct answer, the <a class="tref" href="00-the-problem.html#t-verdict">verdict</a> is <code>RUNTIME_ERROR</code>, "exited with code 1" (page 10).</p>
       </div>
-      <p>Two safety properties. The fork server writes the trailer only after its child has <em>exited</em>, so no program output can arrive after it. And the nonce is new for each job, so a program can't print a fake trailer to end its output early (odds \(2^{-64}\) per guess, page 4, section 7).</p>
-      <p><code>parse_trailer</code> searches only bytes it hasn't searched before (<code>f-&gt;scan</code>), backing up \(\text{marker length} - 1\) bytes in case the marker straddles two reads. That keeps large outputs linear: 1,288,895 bytes arriving in 64 KiB reads is about 20 searches over <em>new</em> data, not 20 searches over everything so far.</p>
+      <p>Two safety properties. The fork server writes the trailer only after its child has ended, so no program output can arrive after it. And the nonce is new for each job, so a program can't print a fake trailer to end its output early.</p>
+      <p><code>parse_trailer</code> searches only bytes it hasn't searched before, stepping back (marker length − 1) bytes in case the marker is split between two reads. That keeps large outputs fast: 1,288,895 bytes read in 64 KiB pieces means about 20 searches over new bytes, not 20 searches over everything so far.</p>
     </section>
 
     <section id="s6">
-      <h2>6. The single-threaded epoll loop</h2>
-      <p><strong>Start-up.</strong> Each response pipe is registered for <code>EPOLLIN</code>, each request pipe with an empty mask. Each epoll tag is <code>role × 2 + direction</code>, so one integer says which program and which pipe. The loop then waits up to 5 s for three <code>---READY-&lt;nonce&gt;---</code> lines. A program that exits first, or never says ready, fails the job with an internal error.</p>
-      <p><strong>Streaming.</strong> Then it runs a two-phase state machine per test \(k\):</p>
+      <h2>6. The event loop</h2>
+      <p><strong>Start.</strong> Each response pipe is watched for <code>EPOLLIN</code>; each request pipe for nothing yet. The number stored with each fd is role × 2 + direction, so one integer says which program and which pipe. The loop then waits up to 5 s for three <code>---READY-&lt;nonce&gt;---</code> lines. A program that ends first, or never says it is ready, fails the job.</p>
+      <p><strong>Tests.</strong> Then each test <em>k</em> goes through two phases:</p>
       <ol>
-        <li><strong>Phase 0:</strong> seed \(= \text{splitmix64}(\text{job\_seed} + k)\); write a seed frame to the generator; wait.</li>
-        <li><strong>Generator done:</strong> judge the generator (a failure is <code>REFERENCE_ERROR</code>); hash its output into the distinct-input set; build <em>one</em> frame from it and send that frame to both oracle and candidate. <strong>Phase 1.</strong></li>
-        <li><strong>Both done:</strong> judge the test (Part 5). Stop at the first failure. Otherwise record progress every 500 tests and, if \(k\) is the last test, finish with <code>ACCEPTED</code>; else start test \(k + 1\) in phase 0.</li>
+        <li><strong>Phase 0:</strong> seed = <a class="tref" href="00-the-problem.html#t-splitmix64">splitmix64</a>(job seed + <em>k</em>); send it to the generator; wait.</li>
+        <li><strong>Generator finished:</strong> <a class="tref" href="00-the-problem.html#t-online-judge">judge</a> the generator (a failure is <code>REFERENCE_ERROR</code>); <a class="tref" href="07-part-2-state-and-queues.html#t-hash-function">hash</a> its output with <a class="tref" href="07-part-2-state-and-queues.html#t-fnv-1a">FNV-1a</a> into a small <a class="tref" href="07-part-2-state-and-queues.html#t-hash-table">hash table</a>, to count <a class="tref" href="00-the-problem.html#t-distinct-inputs">distinct inputs</a>; build one request from the output and send it to both oracle and candidate. Phase 1.</li>
+        <li><strong>Both finished:</strong> judge the test (page 10). Stop at the first failure. Otherwise record progress every 500 tests; if <em>k</em> was the last test, finish with <code>ACCEPTED</code>; else start test <em>k</em> + 1 in phase 0.</li>
       </ol>
-      <p>The oracle and candidate for the same test run <em>at the same time</em>: their frames go out together, and whichever finishes first just waits in its buffer.</p>
+      <p>The oracle and the candidate for the same test run at the same time: their requests go out together, and whichever finishes first waits in its buffer.</p>
       <pre class="code"><code>n = epoll_wait(ep, evs, 8, watchdog_ms);
-if (n == 0) → "A fork server stopped responding"            /* watchdog */
+if (n == 0) → "A fork server stopped responding"            /* the watchdog */
 for each event:
-    if it's a request pipe (tag odd):  flush pending bytes; HUP/ERR → fork server died
-    else:                              read_available (drain to EAGAIN); parse_trailer
-then advance phase 0 → 1 → next test, as above</code></pre>
+    request pipe (odd number):  write pending bytes; EPOLLHUP/EPOLLERR → the fork server has gone
+    response pipe (even):       read until EAGAIN; look for the trailer
+then move the phases on, as above</code></pre>
       <ul>
-        <li><strong><code>read_available</code></strong> drains a readable pipe until <code>EAGAIN</code> into that program's growable buffer (Part 5, section 1).</li>
-        <li><strong><code>flush_request</code></strong> writes pending request bytes and turns <code>EPOLLOUT</code> on only while some remain (page 4, section 11).</li>
-        <li><strong>The watchdog</strong> is \(2 \times \text{TL} + 200 + 5{,}000\) ms (7.2 s at the default limit). That's longer than the fork server's own per-test backstop, so it only fires if the fork server itself is stuck.</li>
-        <li><strong>Cleanup</strong>, whatever the outcome: close each request pipe (its fork server reads end of file and exits), send SIGKILL anyway, reap each with <code>waitpid</code>, free the buffers, delete the ticket directory, then publish the verdict.</li>
+        <li><code>read_available</code> reads a ready pipe until <code>EAGAIN</code> into that program's growing buffer (page 10).</li>
+        <li><code>flush_request</code> writes waiting request bytes and watches for <code>EPOLLOUT</code> only while some remain (page 4).</li>
+        <li>The <a class="tref" href="04-network-and-event-loops.html#t-watchdog">watchdog</a> is \(2 \times \text{limit} + 200 + 5{,}000\) ms, 7.2 s at the default limit. That is longer than the fork server's own backstop, so it fires only if a fork server itself is stuck.</li>
+        <li>Cleanup, whatever happened: close each request pipe (the fork server reads EOF and exits), send SIGKILL anyway, <a class="tref" href="01-processes-and-files.html#t-reap">reap</a> each with <code>waitpid</code>, free the buffers, delete the <a class="tref" href="05-the-whole-system.html#t-ticket">ticket</a>'s <a class="tref" href="00-the-problem.html#t-directory">directory</a>, then publish the verdict.</li>
       </ul>
-      <div class="callout result">
-        <span class="box-label">Result · large inputs and outputs through the loop</span>
-        <p>100,000-value input, 50 tests: ACCEPTED (the original: <code>GENERATOR ERROR (Signal 13)</code>) · 1,288,895-byte identical outputs: ACCEPTED (original: runtime error in user code) · 69,894-byte output wrong only in its last line: WRONG_ANSWER at token 13,500 (original: runtime error blamed on the brute force) · time-seeded generator, 2,000 tests: ACCEPTED with <code>distinct_inputs: 1</code>.</p>
-      </div>
-      <p><strong>What this supports:</strong> with memfds and a reader that always drains, output size no longer changes the verdict. <strong>What it doesn't:</strong> tests at the 64 MiB output limit, or inputs larger than the 2 MiB request body; neither was exercised.</p>
+      <div class="callout result"><span class="box-label">Result · large inputs and outputs</span><p>A 100,000-number input, 50 tests: <code>ACCEPTED</code> (the original: generator failure by SIGPIPE) · identical 1,288,895-byte outputs: <code>ACCEPTED</code> (original: runtime error in the candidate) · a 69,894-byte output wrong only on its last line: <code>WRONG_ANSWER</code> at <a class="tref" href="00-the-problem.html#t-token">token</a> 13,500 (original: a crash blamed on the oracle) · a time-seeded generator, 2,000 tests: <code>ACCEPTED</code> with distinct inputs = 1.</p></div>
+      <p>What this supports: with memfds and a reader that always keeps reading, output size no longer changes the verdict. What it doesn't: outputs near the 64 MiB limit, or inputs bigger than the 2 MiB request body; neither was tried.</p>
     </section>
 
-    <section id="check">
+    <section>
       <h2>Check yourself</h2>
-      <details class="q"><summary>What does a fork server save per test, and what does it still pay?</summary><p>It saves exec and dynamic loading (mapping the binary, loading and relocating libc and libstdc++, running their constructors). It still pays one fork per program per test.</p></details>
-      <details class="q"><summary>Why does the child "return" from the constructor instead of calling main itself?</summary><p>Returning lets the loader continue normally: the program's static initialisers, then main, then exit, which flushes output. Calling main directly would skip the initialisers.</p></details>
-      <details class="q"><summary>Why must ITIMER_PROF be set in the child rather than once in the fork server?</summary><p>fork doesn't copy interval timers, so each child must set its own.</p></details>
-      <details class="q"><summary>Why can't the fork server use printf for its protocol?</summary><p>Buffered output would be copied into every forked child and printed again when each one exits.</p></details>
-      <details class="q"><summary>Why six pipes and not five?</summary><p>The generator is a fork server too, so it needs a request pipe to receive each test's seed, as well as a response pipe.</p></details>
-      <details class="q"><summary>What happens if a program prints ---EOF---?</summary><p>Nothing: the real marker contains a random 16-hex-digit nonce chosen per job, and the fork server writes it only after the child has exited.</p></details>
+      <details class="q"><summary>What does a fork server save per test, and what does it still pay?</summary><p>It saves <code>exec</code> and dynamic loading. It still pays one <code>fork</code> per program per test.</p></details>
+      <details class="q"><summary>Why does the child <code>return</code> from the constructor function instead of calling <code>main</code> itself?</summary><p>Returning lets the dynamic loader continue normally: static initialisers, <code>main</code>, then the normal exit that writes out <code>std::cout</code>. Calling <code>main</code> directly would skip the static initialisers.</p></details>
+      <details class="q"><summary>Why must the profiling timer be set in the child?</summary><p><code>fork</code> doesn't copy timers.</p></details>
+      <details class="q"><summary>Why can't the fork server use <code>printf</code>?</summary><p>Its buffered text would be copied into every child and written again when each one ends.</p></details>
+      <details class="q"><summary>Why six pipes, not five?</summary><p>The generator is a fork server too, so it needs a request pipe for each test's seed as well as a response pipe.</p></details>
+      <details class="q"><summary>What happens if a program prints <code>---EOF---</code>?</summary><p>Nothing. The real marker holds a random 16-digit nonce chosen per job, and it is written only after the program has ended.</p></details>
     </section>
-
-    <div class="recap"><span class="box-label">Carried forward</span>compile candidate → oracle → generator with posix_spawnp + pidfd, 60 s, 463 ms median · fork server: exec once, fork per test, child returns into static init and main · why not batch tests in one process · constructor loop: memfds, rlimits, ITIMER_PROF in the child, pidfd backstop, sendfile, nonce trailer, no stdio · six pipes, hub and spoke; pipe2, lift_fd, 1 MiB, clean env, O_NONBLOCK · trailer fields and incremental scan · READY handshake, two-phase loop, oracle and candidate in parallel, EPOLLOUT toggling, 7.2 s watchdog, cleanup order · per-test 0.850 → 0.389 ms with its caveats.</div>
   </main>
   <div class="pager">
-    <a href="08-part-3-worker-pools.html"><span class="lbl">Back</span>← Part 3 · Worker pools</a>
-    <a class="next" href="10-part-5-verdicts.html"><span class="lbl">Next</span>Part 5 · Verdicts →</a>
+    <a href="08-part-3-worker-pools.html"><span class="lbl">Back</span>← 8 · Two worker pools</a>
+    <a class="next" href="10-part-5-verdicts.html"><span class="lbl">Next</span>10 · Verdicts →</a>
   </div>
 </div>
 </body>

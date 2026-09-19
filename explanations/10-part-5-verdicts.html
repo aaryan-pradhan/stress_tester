@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Part 5: Verdicts · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>10 · Verdicts · Code Evaluation Server</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <link rel="stylesheet" href="style.css">
@@ -12,28 +12,20 @@
 <script defer src="render.js"></script>
 </head>
 <body>
-<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="offline-note">Formulas are drawn by KaTeX, which loads from the internet. Without a connection they show as raw text.</div>
 <div class="page">
   <header class="masthead">
-    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Part 5 · Verdicts</span></div>
-    <span class="stage-tag">Level 2 · Part 5 of 5</span>
-    <h1 class="title">Verification and the verdict publisher</h1>
-    <p class="dek">How outputs of unknown size are captured, how two outputs are compared fairly, how a crash or timeout is recognised and blamed on the right program, and how one broadcast delivers the verdict to every waiting client.</p>
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">10 · Verdicts</span></div>
+    <span class="stage-tag">Page 10 of 12 · Layer 5 of 5</span>
+    <h1 class="title">Checking outputs and publishing the verdict</h1>
+    <p class="dek">How outputs of unknown size are collected, how two outputs are compared, how a crash or timeout is recognised and blamed on the right program, and how one broadcast gives the verdict to every waiting client.</p>
+    <p class="defines"><span class="box-label">Defines</span><a href="#t-signal-monitor">Signal monitor</a></p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>wait statuses from <a href="01-processes-and-files.html#s9">page 1, section 9</a> · signals and rlimits from <a href="02-ipc-and-signals.html#s5">page 2, sections 5–8</a> · condition variables from <a href="03-threads-and-locks.html#s6">page 3, section 6</a> · token comparison and blame from <a href="05-stress-testing.html#s5">page 5, sections 5–6</a> · the trailer from <a href="09-part-4-fuzzing-engine.html#s5">Part 4, section 5</a>.</div>
-
-    <section id="s0">
-      <div class="spec-quote">
-        <span class="box-label">Architecture brief · Verification and Verdicts</span>
-        <blockquote>"Dynamic stream buffers capture outputs bounded by nonce-based EOF markers. A whitespace-agnostic token comparator handles floating-point tolerances, while a signal monitor catches edge cases like std::bad_alloc or SIGXCPU before broadcasting the final verdict to the waiting client."</blockquote>
-      </div>
-    </section>
-
     <section id="s1">
-      <h2>1. Growable stream buffers</h2>
-      <p>Each fork server's response goes into its own <code>buf_t</code>: a pointer, a length and a capacity. Before every read, <code>buf_reserve</code> makes sure 64 KiB are free, doubling the capacity (from 4,096 bytes) whenever needed. After a test is judged the length resets to 0 but the capacity stays, so a job with large outputs reallocates only during its first large test.</p>
+      <h2>1. Buffers that grow</h2>
+      <p>Each <a class="tref" href="05-the-whole-system.html#t-fork-server">fork server</a>'s response goes into its own <a class="tref" href="01-processes-and-files.html#t-buffer">buffer</a>: a pointer, a length and a capacity. Before every <code>read</code>, <code>buf_reserve</code> makes sure 64 <a class="tref" href="00-the-problem.html#t-kib">KiB</a> are free, doubling the capacity (starting from 4,096 <a class="tref" href="00-the-problem.html#t-byte">bytes</a>) as often as needed. After a <a class="tref" href="00-the-problem.html#t-test">test</a> is judged, the length goes back to 0 but the capacity stays, so a <a class="tref" href="05-the-whole-system.html#t-job">job</a> with large <a class="tref" href="00-the-problem.html#t-output">outputs</a> reallocates only during its first large test.</p>
       <pre class="code"><code>static int buf_reserve(buf_t *b, size_t extra) {
     if (b-&gt;len + extra &lt;= b-&gt;cap) return 0;          /* already enough room */
     size_t cap = b-&gt;cap ? b-&gt;cap : 4096;
@@ -42,129 +34,112 @@
     if (!nd) return -1;
     b-&gt;data = nd; b-&gt;cap = cap; return 0;
 }</code></pre>
-      <div class="worked">
-        <span class="box-label">Worked example · growing to fit 1,288,895 bytes</span>
-        <p>Before the last read the buffer must hold about \(1{,}288{,}950 + 65{,}536 = 1{,}354{,}486\) bytes: output, trailer and the 64 KiB reserve. \(2^{20} = 1{,}048{,}576\) is too small; \(2^{21} = 2{,}097{,}152\) fits. From \(4{,}096 = 2^{12}\) that's 9 doublings. Each doubling copies at most the current size, so total copying stays under twice the final size: growth costs \(O(n)\) overall.</p>
+      <div class="worked"><span class="box-label">Worked example · growing to hold 1,288,895 bytes</span>
+        <p>Before the last read the buffer must hold about \(1{,}288{,}950 + 65{,}536 = 1{,}354{,}486\) bytes: output, <a class="tref" href="09-part-4-fuzzing-engine.html#t-trailer">trailer</a> and the 64 KiB of free room. \(2^{20} = 1{,}048{,}576\) is too small; \(2^{21} = 2{,}097{,}152\) fits. From \(4{,}096 = 2^{12}\) that is 9 doublings. Each <code>realloc</code> copies at most the current size, and 4 KiB + 8 KiB + … + 1 MiB is less than 2 MiB, so all the copying together is less than twice the final size.</p>
       </div>
-      <div class="callout fix">
-        <span class="box-label">Bug found · fixed buffers, not the delimiter, were the original's problem</span>
-        <p><code>fuzzer.c</code> read into fixed 65,536-byte arrays and silently stopped at 65,535 bytes. Where a child was still writing, closing the pipe killed it with SIGPIPE, which was reported as a runtime error in whichever program it hit (page 2, section 2). The brief's literal <code>---EOF---</code> marker would also have let a program end its own output early. The implemented marker carries a per-job nonce.</p>
-      </div>
+      <div class="callout fix"><span class="box-label">The original's real problem</span><p>The original read into fixed 65,536-byte arrays and silently stopped at 65,535 bytes. Where a <a class="tref" href="00-the-problem.html#t-program">program</a> was still writing, closing the <a class="tref" href="02-ipc-and-signals.html#t-pipe">pipe</a> ended it with SIGPIPE, reported as a <a class="tref" href="00-the-problem.html#t-crash">crash</a> of whichever program it hit (page 2). A plain <code>---EOF---</code> marker, as first planned, would also have let a program end its own output early; the marker used has a per-job <a class="tref" href="04-network-and-event-loops.html#t-nonce">nonce</a>.</p></div>
     </section>
 
     <section id="s2">
-      <h2>2. The whitespace-agnostic token comparator</h2>
-      <p><code>cc_compare_tokens</code> in <code>src/compare.c</code> walks both outputs with two cursors. <code>next_token</code> skips whitespace and returns a pointer and length for the next token, so nothing is copied or allocated. The work is one pass over each output, \(O(|a| + |b|)\). Two tokens match if:</p>
+      <h2>2. Comparing tokens</h2>
+      <p><code>cc_compare_tokens</code> in <code>src/compare.c</code> walks both outputs with two positions. <code>next_token</code> skips <a class="tref" href="00-the-problem.html#t-whitespace">whitespace</a> and returns a pointer and length for the next <a class="tref" href="00-the-problem.html#t-token">token</a>, so nothing is copied or <a class="tref" href="01-processes-and-files.html#t-allocate">allocated</a>. The work is one pass over each output. Two tokens match if:</p>
       <ol>
         <li>their bytes are identical; or</li>
-        <li><code>float_tolerance</code> \(\varepsilon \gt 0\), both parse as real numbers, at least one contains <code>.</code>, <code>e</code> or <code>E</code>, and \(|a-b| \le \varepsilon\) or \(|a-b| \le \varepsilon|a|\).</li>
+        <li><a class="tref" href="00-the-problem.html#t-tolerance">tolerance</a> ε &gt; 0, both read as numbers, at least one contains <code>.</code>, <code>e</code> or <code>E</code> (so they are not both whole numbers), and \(|a-b| \le \varepsilon\) or \(|a-b| \le \varepsilon|a|\).</li>
       </ol>
-      <p>A token counts as a real number only if it consists of digits, signs, <code>.</code>, <code>e</code> and <code>E</code>, contains a digit, is under 128 characters, and parses completely with <code>strtod</code> to a finite value. So <code>nan</code>, <code>inf</code> and hex literals only ever match byte for byte. The first mismatch is reported with its 1-based token index and both tokens (truncated to 60 characters), or <code>&lt;end of output&gt;</code> when one side ran out.</p>
-      <div class="worked">
-        <span class="box-label">Worked example · regression case 70kb-output-wrong-last-line</span>
-        <p>The oracle prints 1 to 13,500, one per line; the candidate prints 1 to 13,499 and then 99999. Tokens 1 to 13,499 match byte for byte. Token 13,500 is <code>13500</code> vs <code>99999</code>: different bytes, and tolerance is 0. Verdict: <em>"Wrong answer on test 1: token 13500 expected "13500", got "99999"."</em> That's exactly what the regression run returned.</p>
+      <p>A token counts as a number only if it is made of digits, signs, <code>.</code>, <code>e</code> and <code>E</code>, contains a digit, is under 128 characters, and <code>strtod</code> reads all of it as a finite value. So <code>nan</code>, <code>inf</code> and hexadecimal only ever match byte for byte. The first mismatch is reported with its position (counting from 1) and both tokens (cut to 60 characters), or <code>&lt;end of output&gt;</code> when one side ran out.</p>
+      <div class="worked"><span class="box-label">Worked example · test case <code>70kb-output-wrong-last-line</code></span>
+        <p>The <a class="tref" href="00-the-problem.html#t-oracle">oracle</a> prints 1 to 13,500, one per line; the <a class="tref" href="00-the-problem.html#t-candidate">candidate</a> prints 1 to 13,499 and then 99999. Tokens 1 to 13,499 match. Token 13,500 is <code>13500</code> against <code>99999</code>: different bytes, and tolerance is 0. <a class="tref" href="00-the-problem.html#t-verdict">Verdict</a>: "Wrong answer on test 1: token 13500 expected "13500", got "99999"." That is exactly what the test run returned.</p>
       </div>
-      <div class="callout result">
-        <span class="box-label">Result · tests/unit/test_compare.c (passes)</span>
-        <p>Whitespace-only differences match (<code>"3\n"</code> vs <code>"3"</code>, <code>"a\r\nb\r\n"</code> vs <code>"a b"</code>). Content differences don't (<code>yes</code> vs <code>YES</code>, <code>12</code> vs <code>1 2</code>, extra or missing tokens). Reals match within tolerance, including relative error for 2000000000.5 vs 2000000001.0. Integers never match with tolerance (1000000000000000001 vs 1000000000000000000).</p>
-      </div>
+      <div class="callout result"><span class="box-label">Result · <code>tests/unit/test_compare.c</code> passes</span><p>Whitespace-only differences match (<code>"3\n"</code> and <code>"3"</code>; <code>"a\r\nb\r\n"</code> and <code>"a b"</code>). Content differences don't (<code>yes</code> and <code>YES</code>; <code>12</code> and <code>1 2</code>; an extra or missing token). Decimals match within tolerance, including by relative error for 2000000000.5 against 2000000001.0. Whole numbers never match by tolerance (1000000000000000001 against 1000000000000000000).</p></div>
     </section>
 
     <section id="s3">
-      <h2>3. The signal monitor</h2>
-      <p><code>cc_run_outcome</code> in <code>src/verdict.c</code> classifies one run from its trailer fields. Order matters, and it checks in this order:</p>
+      <h2>3. The signal monitor: how did one run end?</h2>
+      <p class="def"><dfn id="t-signal-monitor">Signal monitor</dfn> The function <code>cc_run_outcome</code> in <code>src/verdict.c</code>: it reads one run's trailer (<a class="tref" href="02-ipc-and-signals.html#t-wait-status">wait status</a>, timeout flag, <a class="tref" href="02-ipc-and-signals.html#t-cpu-time">CPU time</a>, <code>bad_alloc</code> flag) and names how the run ended. Checks happen in this order:</p>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Order</th><th>Condition</th><th>Outcome</th></tr></thead>
         <tbody>
-          <tr><td>1</td><td>wait status −1 (fork failed)</td><td>spawn failed</td></tr>
-          <tr><td>2</td><td>killed by the wall-clock backstop, <em>or</em> CPU time &gt; limit, <em>or</em> SIGXCPU, <em>or</em> SIGPROF</td><td>time limit</td></tr>
-          <tr><td>3</td><td>SIGXFSZ</td><td>output limit</td></tr>
-          <tr><td>4</td><td>SIGABRT <em>and</em> stderr contains <code>std::bad_alloc</code></td><td>memory limit</td></tr>
-          <tr><td>5</td><td>any other signal</td><td>runtime error (signal named)</td></tr>
-          <tr><td>6</td><td>normal exit with a non-zero code</td><td>runtime error (exit code)</td></tr>
+          <tr><td>1</td><td>wait status −1 (<code>fork</code> failed)</td><td>could not start</td></tr>
+          <tr><td>2</td><td>killed by the wall-time backstop, or CPU time over the limit, or SIGXCPU, or SIGPROF</td><td><a class="tref" href="00-the-problem.html#t-time-limit">time limit</a></td></tr>
+          <tr><td>3</td><td>SIGXFSZ</td><td><a class="tref" href="00-the-problem.html#t-output-limit">output limit</a></td></tr>
+          <tr><td>4</td><td>SIGABRT, and <a class="tref" href="01-processes-and-files.html#t-stderr">stderr</a> contains <code>std::bad_alloc</code></td><td><a class="tref" href="00-the-problem.html#t-memory-limit">memory limit</a></td></tr>
+          <tr><td>5</td><td>any other <a class="tref" href="02-ipc-and-signals.html#t-signal">signal</a></td><td>crash (the signal is named)</td></tr>
+          <tr><td>6</td><td>normal finish with a non-zero <a class="tref" href="00-the-problem.html#t-exit-code">exit code</a></td><td>crash (the exit code is given)</td></tr>
           <tr><td>7</td><td>otherwise</td><td>OK</td></tr>
         </tbody>
       </table></div>
-      <p>Time comes first because a program stopped for running too long is killed <em>by a signal</em> (SIGPROF, SIGXCPU or SIGKILL), and should be reported as slow, not as crashed. CPU time over the limit counts even after a normal exit: <code>ITIMER_PROF</code> fires at limit + 50 ms, so a program finishing between those two points still exceeded the limit.</p>
-      <p>How <code>std::bad_alloc</code> becomes a verdict: <code>RLIMIT_AS</code> makes <code>new</code> fail; the uncaught exception calls <code>std::terminate</code>, which prints <code>what(): std::bad_alloc</code> to stderr and calls <code>abort()</code> (SIGABRT). The fork server searches the first 4 KiB of the stderr memfd for that text and sets the <code>bad_alloc</code> flag.</p>
+      <p>Time comes first because a program stopped for running too long is ended by a signal (SIGPROF, SIGXCPU or SIGKILL), and it should be reported as slow, not as crashed. CPU time over the limit counts even after a normal finish: the <a class="tref" href="02-ipc-and-signals.html#t-itimer-prof">profiling timer</a> fires at limit + 50 ms, so a program finishing between those two points still went over.</p>
+      <p>How <code>std::bad_alloc</code> becomes a verdict: RLIMIT_AS makes <code>new</code> fail and throw <code>std::bad_alloc</code>; nothing catches it, so C++ prints <code>what(): std::bad_alloc</code> to stderr and calls <code>abort()</code>, which is SIGABRT. The fork server searches the first 4 KiB of the stderr <a class="tref" href="02-ipc-and-signals.html#t-memfd">memfd</a> for that text.</p>
       <div class="tbl-wrap"><table>
-        <caption>Evidence from the regression run</caption>
+        <caption>Evidence from the 25-case test run</caption>
         <thead><tr><th>Case</th><th>What the monitor saw</th><th>Verdict</th></tr></thead>
         <tbody>
-          <tr><td>infinite-loop</td><td>SIGPROF after 1,050 ms CPU</td><td>TIME_LIMIT</td></tr>
-          <tr><td>sleeps-forever</td><td>SIGKILL from the backstop at 2,207 ms wall, 0.48 ms CPU</td><td>TIME_LIMIT</td></tr>
-          <tr><td>out-of-bounds-read</td><td>signal 11, SIGSEGV</td><td>RUNTIME_ERROR</td></tr>
-          <tr><td>uncaught-exception</td><td>signal 6, SIGABRT, no <code>bad_alloc</code></td><td>RUNTIME_ERROR</td></tr>
-          <tr><td>correct-output-exit-code-1</td><td>exit code 1</td><td>RUNTIME_ERROR</td></tr>
-          <tr><td>memory-bomb</td><td>SIGABRT with <code>std::bad_alloc</code> under 256 MiB <code>RLIMIT_AS</code></td><td>MEMORY_LIMIT</td></tr>
-          <tr><td>output-flood</td><td>SIGXFSZ at 64 MiB, after 26.8 ms of CPU</td><td>OUTPUT_LIMIT</td></tr>
+          <tr><td><code>infinite-loop</code></td><td>SIGPROF after 1,050 ms of <a class="tref" href="01-processes-and-files.html#t-cpu">CPU</a></td><td><code>TIME_LIMIT</code></td></tr>
+          <tr><td><code>sleeps-forever</code></td><td>SIGKILL from the backstop at 2,207 ms wall, 0.48 ms CPU</td><td><code>TIME_LIMIT</code></td></tr>
+          <tr><td><code>out-of-bounds-read</code></td><td>signal 11, SIGSEGV</td><td><code>RUNTIME_ERROR</code></td></tr>
+          <tr><td><code>uncaught-exception</code></td><td>signal 6, SIGABRT, no <code>bad_alloc</code></td><td><code>RUNTIME_ERROR</code></td></tr>
+          <tr><td><code>correct-output-exit-code-1</code></td><td>exit code 1</td><td><code>RUNTIME_ERROR</code></td></tr>
+          <tr><td><code>memory-bomb</code></td><td>SIGABRT with <code>std::bad_alloc</code> under a 256 MiB RLIMIT_AS</td><td><code>MEMORY_LIMIT</code></td></tr>
+          <tr><td><code>output-flood</code></td><td>SIGXFSZ at 64 MiB, after 26.8 ms of CPU</td><td><code>OUTPUT_LIMIT</code></td></tr>
         </tbody>
       </table></div>
-      <div class="callout impl">
-        <span class="box-label">Be careful · the edges of the memory verdict</span>
-        <p>"Memory limit" is inferred from stderr text. A C++ program that catches <code>bad_alloc</code> itself, or a C program whose <code>malloc</code> returns NULL and then dereferences it, is reported as a runtime error. A process killed by the kernel's out-of-memory killer gets SIGKILL and is reported as a runtime error "possibly out of memory". Precise memory accounting would need cgroups.</p>
-      </div>
+      <div class="callout impl"><span class="box-label">Be careful · the edges of the <a class="tref" href="00-the-problem.html#t-memory">memory</a> verdict</span><p>"Memory limit" is inferred from stderr text. A C++ program that catches <code>std::bad_alloc</code> itself, or a C program whose <code>malloc</code> returns <code>NULL</code> and then uses it, is reported as <code>RUNTIME_ERROR</code>. A <a class="tref" href="01-processes-and-files.html#t-process">process</a> ended by the <a class="tref" href="02-ipc-and-signals.html#t-oom-killer">OOM killer</a> gets SIGKILL and is reported as <code>RUNTIME_ERROR</code> "possibly out of memory". Exact memory accounting would need a <a class="tref" href="01-processes-and-files.html#t-kernel">kernel</a> feature (cgroups) this <a class="tref" href="00-the-problem.html#t-server">server</a> doesn't use.</p></div>
     </section>
 
     <section id="s4">
-      <h2>4. Judging a test, and assigning blame</h2>
-      <p><code>cc_judge_test</code> combines the oracle's and candidate's outcomes with the comparison. First matching rule wins:</p>
+      <h2>4. Judging one test, and blame</h2>
+      <p><code>cc_judge_test</code> combines the oracle's outcome, the candidate's outcome and the comparison. The first rule that matches wins:</p>
       <ol>
-        <li><strong>Candidate crashed, exited non-zero, or hit the memory or output limit</strong> → that verdict, whatever the oracle did. A crash is a bug on its own.</li>
-        <li><strong>Oracle failed in any way</strong> → <code>REFERENCE_ERROR</code>. The correct answer is unknown, so the candidate can't be judged.</li>
-        <li><strong>Candidate exceeded the time limit</strong> → <code>TIME_LIMIT</code>. Checked <em>after</em> the oracle: if both are slow the test is probably too big, which is the generator's fault.</li>
-        <li><strong>Tokens differ</strong> → <code>WRONG_ANSWER</code>.</li>
+        <li><strong>The candidate crashed, finished with a non-zero exit code, or hit the memory or output limit</strong> → that verdict, whatever the oracle did. A crash is a bug by itself.</li>
+        <li><strong>The oracle failed in any way</strong> → <code>REFERENCE_ERROR</code>. The right answer is unknown, so the candidate can't be judged.</li>
+        <li><strong>The candidate went over the time limit</strong> → <code>TIME_LIMIT</code>. Checked after the oracle: if both are slow, the <a class="tref" href="00-the-problem.html#t-input">input</a> is probably too big, which is the <a class="tref" href="00-the-problem.html#t-generator">generator</a>'s fault.</li>
+        <li><strong>The tokens differ</strong> → <code>WRONG_ANSWER</code>.</li>
       </ol>
-      <p>Generator failures are checked before either program runs (<code>cc_judge_generator</code>) and are always <code>REFERENCE_ERROR</code>.</p>
-      <div class="worked">
-        <span class="box-label">Worked example · four combinations</span>
-        <p><strong>Oracle killed at 2,208 ms, candidate fine:</strong> rule 2, REFERENCE_ERROR. That's regression case <code>oracle-too-slow</code>; the original engine called it "TIME LIMIT EXCEEDED (2s) in Brute Force".</p>
-        <p><strong>Oracle killed, candidate SIGSEGV:</strong> rule 1, RUNTIME_ERROR. The crash is real regardless.</p>
-        <p><strong>Oracle exit code 3, candidate over the time limit:</strong> rule 2 before rule 3, REFERENCE_ERROR.</p>
-        <p><strong>Both fine, outputs <code>1 2 3</code> vs <code>1 9 3</code>:</strong> rule 4, "Wrong answer on test 42: token 2 expected "2", got "9"." All four are asserted in <code>tests/unit/test_verdict.c</code>.</p>
+      <p>The generator is judged before either program runs (<code>cc_judge_generator</code>); a generator failure is always <code>REFERENCE_ERROR</code>.</p>
+      <div class="worked"><span class="box-label">Worked example · four combinations</span>
+        <p>Oracle killed by the backstop, candidate fine: rule 2, <code>REFERENCE_ERROR</code>. That is test case <code>oracle-too-slow</code>; the original called it a time limit on the <a class="tref" href="00-the-problem.html#t-brute-force">brute force</a>.</p>
+        <p>Oracle killed, candidate SIGSEGV: rule 1, <code>RUNTIME_ERROR</code>. The crash is real either way.</p>
+        <p>Oracle exit code 3, candidate over the time limit: rule 2 comes before rule 3, <code>REFERENCE_ERROR</code>.</p>
+        <p>Both fine, outputs <code>1 2 3</code> and <code>1 9 3</code>: rule 4, "Wrong answer on test 42: token 2 expected "2", got "9"." All four are checked in <code>tests/unit/test_verdict.c</code>.</p>
       </div>
     </section>
 
     <section id="s5">
-      <h2>5. The verdict publisher</h2>
-      <p>When the epoll loop stops (first failure, all tests passed, or an internal error), <code>run_job</code> builds one JSON document with cJSON:</p>
+      <h2>5. Publishing the verdict</h2>
+      <p>When the <a class="tref" href="04-network-and-event-loops.html#t-event-loop">event loop</a> stops (first failure, all tests passed, or an internal error), <code>run_job</code> builds one <a class="tref" href="04-network-and-event-loops.html#t-json">JSON</a> document with cJSON:</p>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>Always</th><th>On a failing test</th><th><code>stats</code></th></tr></thead>
+        <thead><tr><th>Always</th><th>When a test failed</th><th><code>stats</code></th></tr></thead>
         <tbody>
-          <tr><td><code>ticket</code>, <code>status</code>, <code>message</code>, <code>tests_run</code>, <code>tests_total</code>, <code>seed</code>, limits</td><td><code>failed_test</code>, <code>test_seed</code>, <code>input</code>, <code>expected</code>, <code>output</code> (each at most 2,000 printable bytes), or <code>compile_log</code></td><td><code>queued_ms</code>, <code>compile_ms</code>, <code>exec_ms</code>, <code>server_total_ms</code>, <code>distinct_inputs</code>, <code>tests_per_sec</code>, <code>mean_test_wall_us</code>, <code>mean_candidate_cpu_us</code>, max CPU per test for candidate and oracle</td></tr>
+          <tr><td><code>ticket</code>, <code>status</code>, <code>message</code>, <code>tests_run</code>, <code>tests_total</code>, <code>seed</code>, the limits</td><td><code>failed_test</code>, <code>test_seed</code>, <code>input</code>, <code>expected</code>, <code>output</code> (each at most 2,000 printable bytes), or <code>compile_log</code></td><td>time queued, <a class="tref" href="00-the-problem.html#t-compiler">compiling</a>, testing and in total; <a class="tref" href="00-the-problem.html#t-distinct-inputs">distinct inputs</a>; tests per second; average time per test; average and largest CPU time</td></tr>
         </tbody>
       </table></div>
-      <p>It cleans up (fork servers reaped, ticket directory deleted), then calls <code>cc_jt_publish</code>:</p>
+      <p>It cleans up (fork servers <a class="tref" href="01-processes-and-files.html#t-reap">reaped</a>, <a class="tref" href="05-the-whole-system.html#t-ticket">ticket</a> <a class="tref" href="00-the-problem.html#t-directory">directory</a> deleted), then calls the <a class="tref" href="05-the-whole-system.html#t-verdict-publisher">verdict publisher</a>:</p>
       <pre class="code"><code>pthread_mutex_lock(&amp;job-&gt;mu);
 if (cc_state_terminal(job-&gt;state)) { unlock; free(result_json); return; }   /* only once */
 job-&gt;state = terminal_state;
-job-&gt;result_json = result_json;        /* the table now owns the string */
-job-&gt;finished_us = cc_now_us();        /* starts the eviction TTL        */
-pthread_cond_broadcast(&amp;job-&gt;cv);      /* wake every waiter on this ticket */
+job-&gt;result_json = result_json;        /* the table now owns the string   */
+job-&gt;finished_us = cc_now_us();        /* the TTL for eviction starts now */
+pthread_cond_broadcast(&amp;job-&gt;cv);      /* wake every waiter on this job   */
 pthread_mutex_unlock(&amp;job-&gt;mu);</code></pre>
-      <p>Every waiter on that ticket wakes, copies the document under the mutex, and writes it to its socket after unlocking, so slow network writes never happen while holding the lock (Part 2, section 4).</p>
-      <div class="callout result">
-        <span class="box-label">Result · verdicts and delivery</span>
-        <p>Regression suite: 25/25 expected verdicts, in three separate runs of the suite. Fan-out: 500 clients waiting on one ticket all received the verdict, within 0.102 s of each other.</p>
-      </div>
-      <p><strong>What this supports:</strong> every verdict rule and limit on this page produced the intended result on a case built to trigger it, and one broadcast reached 500 waiters. <strong>What it doesn't:</strong> the suite has 25 cases written by the same author as the rules, so it shows the rules behave as designed, not that the design covers every way a submission can misbehave. The 0.102 s spread includes 500 Python client threads reading responses, not only the server's wake-ups.</p>
+      <p>Every <a class="tref" href="05-the-whole-system.html#t-waiter">waiter</a> on that job wakes, copies the document while holding the <a class="tref" href="03-threads-and-locks.html#t-mutex">mutex</a>, and writes it to its <a class="tref" href="04-network-and-event-loops.html#t-socket">socket</a> after unlocking, so a slow <a class="tref" href="00-the-problem.html#t-client">client</a> never holds up the <a class="tref" href="03-threads-and-locks.html#t-lock">lock</a> (page 7).</p>
+      <div class="callout result"><span class="box-label">Result · verdicts and delivery</span><p>The 25-case suite: 25 of 25 expected verdicts, in three separate runs. 500 clients waiting on one job all received the verdict within 0.102 s of each other.</p></div>
+      <p>What this supports: every rule and limit on this page gave the intended verdict on a case built to trigger it, and one broadcast reached 500 waiters. What it doesn't: the 25 cases were written by the same person as the rules, so they show the rules behave as designed, not that the design covers every way a <a class="tref" href="05-the-whole-system.html#t-submission">submission</a> can misbehave. The 0.102 s spread also includes 500 client <a class="tref" href="03-threads-and-locks.html#t-thread">threads</a> reading their responses, not only the server waking waiters.</p>
     </section>
 
-    <section id="check">
+    <section>
       <h2>Check yourself</h2>
-      <details class="q"><summary>Why does doubling the buffer give O(n) total copying?</summary><p>Each realloc copies at most the current size, and the sizes form a geometric series 4 KiB, 8 KiB, …, final. The sum is less than twice the final size.</p></details>
-      <details class="q"><summary>Why is the time check done before the signal check in cc_run_outcome?</summary><p>A program killed for running too long dies by a signal (SIGPROF, SIGXCPU, SIGKILL). Checking time first reports it as TIME_LIMIT rather than as a crash.</p></details>
-      <details class="q"><summary>Oracle times out and candidate segfaults on the same test. Verdict?</summary><p>RUNTIME_ERROR. Rule 1: a candidate crash is a bug regardless of the oracle.</p></details>
-      <details class="q"><summary>Oracle exits with code 3 and candidate is too slow. Verdict?</summary><p>REFERENCE_ERROR. The oracle rule comes before the candidate time rule.</p></details>
-      <details class="q"><summary>How does the server know a crash was really out-of-memory?</summary><p>SIGABRT plus "std::bad_alloc" in stderr, which is the path an uncaught bad_alloc takes under RLIMIT_AS. Other memory failures show up as runtime errors.</p></details>
-      <details class="q"><summary>Why does cc_jt_publish ignore a second call?</summary><p>So a verdict, once published, can never be overwritten, for example by an error path running after the real result. It also frees the unused second result, so nothing leaks.</p></details>
+      <details class="q"><summary>Why does doubling the buffer keep total copying small?</summary><p>Each <code>realloc</code> copies at most the current size, and 4 KiB + 8 KiB + … adds up to less than twice the final size.</p></details>
+      <details class="q"><summary>Why is time checked before signals?</summary><p>A program stopped for running too long is ended by a signal. Checking time first reports it as <code>TIME_LIMIT</code>, not as a crash.</p></details>
+      <details class="q"><summary>The oracle runs too long and the candidate gets SIGSEGV on the same test. Verdict?</summary><p><code>RUNTIME_ERROR</code>: rule 1, a candidate crash counts whatever the oracle did.</p></details>
+      <details class="q"><summary>The oracle exits with code 3 and the candidate is too slow. Verdict?</summary><p><code>REFERENCE_ERROR</code>: the oracle rule comes before the candidate's time rule.</p></details>
+      <details class="q"><summary>How does the server know a crash was really out of memory?</summary><p>SIGABRT plus <code>std::bad_alloc</code> in stderr, which is what an uncaught <code>std::bad_alloc</code> under RLIMIT_AS produces. Other memory failures appear as <code>RUNTIME_ERROR</code>.</p></details>
+      <details class="q"><summary>Why does the verdict publisher ignore a second call?</summary><p>So a stored verdict can never be overwritten, for example by an error path that runs after the real result. It also frees the unused second result.</p></details>
     </section>
-
-    <div class="recap"><span class="box-label">Carried forward</span>growable buffers doubling from 4,096, 64 KiB reserve, O(n) total copying · nonce marker instead of literal ---EOF--- · zero-copy token walk, tolerance rule, real-number parse limits, mismatch reporting · outcome order: spawn → time → output → memory → signal → exit code → OK · bad_alloc path and memory-verdict edge cases · blame rules 1–4, generator first · result document and 2,000-byte snippets · publish = lock, store once, broadcast, unlock; write to sockets outside the lock · 25/25 in three runs; 500-waiter fan-out.</div>
   </main>
   <div class="pager">
-    <a href="09-part-4-fuzzing-engine.html"><span class="lbl">Back</span>← Part 4 · Fuzzing engine</a>
-    <a class="next" href="11-results-and-takeaways.html"><span class="lbl">Next</span>Results and takeaways →</a>
+    <a href="09-part-4-fuzzing-engine.html"><span class="lbl">Back</span>← 9 · The test engine</a>
+    <a class="next" href="11-results-and-takeaways.html"><span class="lbl">Next</span>11 · Results →</a>
   </div>
 </div>
 </body>

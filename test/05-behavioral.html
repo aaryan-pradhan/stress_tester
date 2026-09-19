@@ -59,7 +59,7 @@
           <p><strong>Action.</strong> Instead of reading the code and guessing, I wrote a harness that fed the engine tickets designed to break specific assumptions: a correct answer with a trailing space, a correct answer followed by exit code 1, a generator seeded with the clock, outputs larger than a pipe buffer, a slow brute force. I compared each verdict with what it should have been.</p>
           <p><strong>Result.</strong> Several were wrong in ways that would mislead a user. Whitespace counted as a wrong answer, exit codes were ignored, large outputs were reported as crashes, and a clock-seeded generator ran "100 tests" on two distinct inputs. When I reran the cases on Linux in the final comparison, the old engine got 15 of 25 right. I kept one finding out of the write-up: a concurrency failure I saw on macOS didn't reproduce on Linux, so I didn't count it against the original.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s2">Results, section 2</a></p>
+        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s2">Page 11, section 2</a></p>
       </article>
 
       <article class="qa" id="b2">
@@ -73,7 +73,7 @@
           <p><strong>Action.</strong> Three problems came out. Solutions rely on globals starting at zero, so state would leak between tests and correct code would fail. Solutions that read until end of file would never see one. And one crash would end the whole run. I kept the goal, which was to avoid paying exec on every test, and changed the mechanism to a fork server: exec once, fork a clean copy per test. That also forced smaller changes: a sixth pipe to send the generator its seed, a random nonce in the delimiter so program output can't fake it, and a mutex per ticket, because condition variables can't wait on a read-write lock.</p>
           <p><strong>Result.</strong> I added regression cases for exactly those failure modes, global state and reading until EOF, and they pass. The per-test cost still halved against the old fork-plus-exec engine, from about 0.85 to 0.39 ms.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s2">Part 4, sections 2–4</a></p>
+        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s2">Page 9, sections 2–4</a></p>
       </article>
 
       <article class="qa" id="b3">
@@ -87,7 +87,7 @@
           <p><strong>Action.</strong> I compared two views of the same jobs. The server's own monotonic timings were normal, about 4 seconds of execution each. Only the client's measurements were huge, and the server log showed a 161-second gap with no jobs finishing. So I looked below the server: the VM's log showed its clock corrected by as much as 152 seconds, and the Mac's power log showed maintenance sleeps during the run. The laptop had slept, freezing the VM.</p>
           <p><strong>Result.</strong> I discarded every number from those runs instead of averaging them in. I switched the clients to a monotonic clock, added server-side queue and total timings, and made the benchmark script detect host sleep and mark any affected step. The clean run showed 8 jobs in 18.4 seconds. The lesson I took: when two measurements of the same thing disagree, the disagreement is the finding.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s1">Results, section 1</a></p>
+        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s1">Page 11, section 1</a></p>
       </article>
 
       <article class="qa" id="b4">
@@ -123,7 +123,7 @@
           <p><strong>Action.</strong> Neither survived. A stress tester can't prevent all false negatives: a bug that shows up on a fraction \(p\) of inputs survives \(n\) random tests with probability \((1-p)^n\), and a wrong reference solution hides bugs completely. And nothing guaranteed latency; I had measurements, not bounds. So I replaced both with what I'd measured: correct verdicts on 25 of 25 regression cases versus 15 for the old engine, and 10,000 tests in 4.4 seconds versus 9.0.</p>
           <p><strong>Result.</strong> The bullets are less dramatic and much easier to defend, and each number now has a file behind it. I'd rather an interviewer push on a precise claim than catch an absolute one.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/05-stress-testing.html#s6">Page 5, section 6</a></p>
+        <p class="review">Review: <a href="../explanations/00-the-problem.html#s4">Page 0, section 4</a></p>
       </article>
 
       <article class="qa" id="b6">
@@ -136,7 +136,7 @@
           <p><strong>Action.</strong> For Linux, I set up a lightweight VM with Colima and Docker and built everything inside a Debian container. The same image builds the code, runs the unit tests, and runs the old and new engines side by side, so the comparison is like for like. For the LLM, I added a stub mode that returns a fixed oracle and generator after a configurable delay. That let me test the whole pipeline, and measure isolation: 24 simulated 5-second LLM calls in flight changed a supplied-oracle job's time by about 1%.</p>
           <p><strong>Result.</strong> Everything except the live LLM call is tested end to end. I document that gap everywhere the LLM comes up, rather than letting "tested with a stub" quietly become "tested".</p>
         </div>
-        <p class="review">Review: <a href="../explanations/08-part-3-worker-pools.html#s6">Part 3, section 6</a></p>
+        <p class="review">Review: <a href="../explanations/08-part-3-worker-pools.html#s6">Page 8, section 6</a></p>
       </article>
 
       <article class="qa" id="b7">

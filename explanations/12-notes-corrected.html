@@ -2,83 +2,83 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Notes, Corrected · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>12 · Your notes, corrected · Code Evaluation Server</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="page">
   <header class="masthead">
-    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Level 3 · Notes, corrected</span></div>
-    <span class="stage-tag">Level 3 · Evidence 2 of 2</span>
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">12 · Your notes, corrected</span></div>
+    <span class="stage-tag">Page 12 of 12</span>
     <h1 class="title">Your notes, corrected</h1>
-    <p class="dek">Every statement in the study notes (<code>Software cv 1st project.pdf</code>) that the code in <code>src/</code> doesn't back, with what the code actually does and where this course explains it. Everything not listed here was checked and matches the code. Say the right-hand column in an interview, not the left.</p>
+    <p class="dek">Every statement in the study notes (<code>Software cv 1st project.pdf</code>) that the code doesn't back, with what the code really does and where it is explained. Everything not listed here was checked and matches. In an interview, say the middle column, not the left one.</p>
+    <p class="defines"><span class="box-label">Defines</span>nothing new</p>
   </header>
   <main>
 
     <section id="s1">
       <h2>1. Network and ingestion</h2>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>The notes say</th><th>The code does</th><th>See</th></tr></thead>
+        <thead><tr><th>The notes say</th><th>The code does</th><th>Page</th></tr></thead>
         <tbody>
-          <tr><td>Code lives in <code>http_2.c</code>, <code>server_2.c</code>, <code>engine_2.c</code></td><td>The files are <code>src/http.c</code>, <code>src/server.c</code>, <code>src/engine.c</code>. The <code>_2</code> names don't exist in the repository</td><td><a href="00-the-big-picture.html#s4">0 §4</a></td></tr>
-          <tr><td>The 5 s <code>SO_RCVTIMEO</code> "prevents slow clients from stalling the master loop"</td><td>It limits each <code>recv</code> call. A silent client stalls the master up to 5 s; a client trickling a byte every few seconds can hold it much longer (slowloris). The only other bounds are 16 KiB of headers and 2 MiB of body</td><td><a href="04-network-and-event-loops.html#s5">4 §5</a></td></tr>
-          <tr><td>Submit uses <code>wait=1</code> for a synchronous wait</td><td>Submit uses the JSON field <code>"wait"</code> (default <code>true</code>). <code>?wait=1</code> is for <code>GET /api/tickets/&lt;id&gt;</code></td><td><a href="06-part-1-network-ingestion.html#s9">Part 1 §9</a></td></tr>
-          <tr><td><code>getrandom</code> "can fail or freeze"; the fallback "maintains randomness"</td><td>With flags 0, <code>getrandom</code> only waits during early boot. The fallback (<code>cc_mix64</code> of the time) runs only if the call fails, and its tickets are predictable, so they're no longer unguessable</td><td><a href="06-part-1-network-ingestion.html#s6">Part 1 §6</a></td></tr>
-          <tr><td>UUIDs avoid "lock contention on a global counter"</td><td>Only the master thread creates tickets, and an atomic counter costs nanoseconds. The real reasons are unguessability (no IDOR), revealing nothing, and safe directory names</td><td><a href="06-part-1-network-ingestion.html#s6">Part 1 §6</a></td></tr>
-          <tr><td>A huge memory limit would make the OOM killer "terminate your entire server"</td><td>The OOM killer chooses by a badness score, usually the largest process, which would be the test child, not necessarily the server. The 4,096 MiB cap still makes sense on small machines</td><td><a href="06-part-1-network-ingestion.html#s5">Part 1 §5</a></td></tr>
-          <tr><td>Full queue: "HTTP 429 Too Many Requests or 503"</td><td>Always <code>503</code>. The code has no 429 path</td><td><a href="06-part-1-network-ingestion.html#s8">Part 1 §8</a></td></tr>
-          <tr><td>Waiting room full: "falls back to Path A, returning a 202 QUEUED receipt"</td><td>Returns <code>503</code> with the ticket and "poll <code>GET /api/tickets/&lt;ticket&gt;</code> instead". The job still runs</td><td><a href="06-part-1-network-ingestion.html#s9">Part 1 §9</a></td></tr>
-          <tr><td>The waiter "wakes up, realizes the user left"</td><td>Waiters never notice a disconnect. They sleep until the verdict or the deadline, then the write fails harmlessly</td><td><a href="06-part-1-network-ingestion.html#s9">Part 1 §9</a></td></tr>
-          <tr><td>Wait timeout "e.g. 60 seconds"</td><td>Default 600 s (<code>wait_timeout_ms</code>, 1 ms – 1 h)</td><td><a href="06-part-1-network-ingestion.html#s5">Part 1 §5</a></td></tr>
-          <tr><td>"1,024 waiters × 8 MB = 8 GB of RAM"</td><td>8 MiB is <em>reserved virtual</em> address space, not RAM. The measured server with 500 waiters used 15.6 MB resident</td><td><a href="03-threads-and-locks.html#s1">3 §1</a></td></tr>
+          <tr><td>The code is in <code>http_2.c</code>, <code>server_2.c</code>, <code>engine_2.c</code></td><td>The <a class="tref" href="00-the-problem.html#t-file">files</a> are <code>src/http.c</code>, <code>src/server.c</code>, <code>src/engine.c</code>. The <code>_2</code> names don't exist.</td><td>5 §3</td></tr>
+          <tr><td>The 5 s <a class="tref" href="04-network-and-event-loops.html#t-receive-timeout">receive timeout</a> "prevents slow <a class="tref" href="00-the-problem.html#t-client">clients</a> from stalling the master loop"</td><td>It limits each <code>recv</code>. A silent client holds the <a class="tref" href="05-the-whole-system.html#t-master-thread">master thread</a> up to 5 s; a <a class="tref" href="04-network-and-event-loops.html#t-slowloris">slowloris</a> client can hold it much longer. The only other limits are 16 <a class="tref" href="00-the-problem.html#t-kib">KiB</a> of headers and 2 MiB of body.</td><td>4 §5</td></tr>
+          <tr><td>Submit uses <code>wait=1</code> to wait for the <a class="tref" href="00-the-problem.html#t-verdict">verdict</a></td><td>Submit uses the <a class="tref" href="04-network-and-event-loops.html#t-json">JSON</a> field <code>"wait"</code> (default true). <code>?wait=1</code> is for <code>GET /api/tickets/&lt;ticket&gt;</code>.</td><td>6 §9</td></tr>
+          <tr><td><code>getrandom</code> "can fail or freeze"; the fallback "maintains randomness"</td><td>With option 0, <code>getrandom</code> only <a class="tref" href="02-ipc-and-signals.html#t-block">blocks</a> very early after the computer starts. The fallback (the time scrambled with <a class="tref" href="00-the-problem.html#t-splitmix64">splitmix64</a>) runs only if the call fails, and its <a class="tref" href="05-the-whole-system.html#t-ticket">tickets</a> can be predicted.</td><td>6 §6</td></tr>
+          <tr><td><a class="tref" href="06-part-1-network-ingestion.html#t-uuid">UUIDs</a> avoid "<a class="tref" href="03-threads-and-locks.html#t-lock">lock</a> contention on a global counter"</td><td>Only the master thread makes tickets, and an <a class="tref" href="03-threads-and-locks.html#t-atomic-operation">atomic</a> counter would cost nanoseconds. The real reasons: tickets can't be guessed (no <a class="tref" href="06-part-1-network-ingestion.html#t-idor">IDOR</a>), reveal nothing, and are safe <a class="tref" href="00-the-problem.html#t-directory">directory</a> names.</td><td>6 §6</td></tr>
+          <tr><td>A huge <a class="tref" href="00-the-problem.html#t-memory-limit">memory limit</a> would make the <a class="tref" href="02-ipc-and-signals.html#t-oom-killer">OOM killer</a> "terminate your entire <a class="tref" href="00-the-problem.html#t-server">server</a>"</td><td>The OOM killer usually picks the <a class="tref" href="01-processes-and-files.html#t-process">process</a> using the most <a class="tref" href="00-the-problem.html#t-memory">memory</a>, which would be the <a class="tref" href="00-the-problem.html#t-test">test</a> <a class="tref" href="00-the-problem.html#t-program">program</a>, not necessarily the server. The 4,096 MiB cap still makes sense on small machines.</td><td>2 §8, 6 §5</td></tr>
+          <tr><td>A full <a class="tref" href="02-ipc-and-signals.html#t-message-queue">queue</a> gets "<a class="tref" href="04-network-and-event-loops.html#t-http">HTTP</a> 429 Too Many Requests or 503"</td><td>Always 503. There is no 429 path.</td><td>6 §8</td></tr>
+          <tr><td>When the waiting room is full it "falls back to Path A, returning a 202 QUEUED receipt"</td><td>It answers 503 with the ticket and "poll <code>GET /api/tickets/&lt;ticket&gt;</code> instead". The <a class="tref" href="05-the-whole-system.html#t-job">job</a> still runs.</td><td>6 §9</td></tr>
+          <tr><td>The <a class="tref" href="05-the-whole-system.html#t-waiter">waiter</a> "wakes up, realizes the user left"</td><td>Waiters never notice a disconnect. They block until the verdict or the deadline; then the write fails harmlessly.</td><td>6 §9</td></tr>
+          <tr><td>Wait timeout "e.g. 60 seconds"</td><td>Default 600 s (<code>wait_timeout_ms</code>, 1 ms to 1 hour).</td><td>6 §5</td></tr>
+          <tr><td>"1,024 waiters × 8 MB = 8 GB of RAM"</td><td>The 8 MiB default is reserved <a class="tref" href="01-processes-and-files.html#t-virtual-address">address space</a>, not RAM, and waiters use 256 KiB <a class="tref" href="03-threads-and-locks.html#t-stack">stacks</a> anyway. The measured server with 500 waiters used 15.6 MB of RAM.</td><td>3 §1, 6 §9</td></tr>
         </tbody>
       </table></div>
     </section>
 
     <section id="s2">
-      <h2>2. State and queues</h2>
+      <h2>2. Queues and the job table</h2>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>The notes say</th><th>The code does</th><th>See</th></tr></thead>
+        <thead><tr><th>The notes say</th><th>The code does</th><th>Page</th></tr></thead>
         <tbody>
-          <tr><td>The task message contains "the UUID ticket and problem statement"</td><td>The 80-byte <code>cc_task_t</code> has the ticket, flags, limits, seed, submit time and tolerance. All code and the problem statement stay in the ticket directory</td><td><a href="07-part-2-state-and-queues.html#s1">Part 2 §1</a></td></tr>
-          <tr><td>Concurrency "186" from 150 AI threads, 16 exec threads, depth 10</td><td>Defaults are 32 AI threads, cores ÷ 2 execution threads, requested depth 64. On 4 CPUs: 162 LLM jobs or 66 supplied-oracle jobs before 503s</td><td><a href="07-part-2-state-and-queues.html#s1">Part 2 §1</a></td></tr>
-          <tr><td>"A 16-core server can run exactly 16 execution threads"</td><td>It runs 8 by default: each job keeps two CPU-bound processes busy</td><td><a href="08-part-3-worker-pools.html#s5">Part 3 §5</a></td></tr>
-          <tr><td>Blocked AI threads sleep "at the hardware level"; "hardware backpressure"</td><td>They sleep on a kernel wait queue in <code>mq_send</code>. It's kernel scheduling, not hardware</td><td><a href="03-threads-and-locks.html#s9">3 §9</a></td></tr>
-          <tr><td>Modulo ~30 cycles vs AND 1 cycle means lookups run "at the physical speed limit"</td><td>True per operation, but hashing 36 characters and comparing strings cost far more. The mask is a free habit, not the big win</td><td><a href="07-part-2-state-and-queues.html#s2">Part 2 §2</a></td></tr>
-          <tr><td>A requested write lock "blocks new readers"</td><td>glibc's default rwlock prefers readers: a steady stream of readers can starve a writer</td><td><a href="03-threads-and-locks.html#s5">3 §5</a></td></tr>
-          <tr><td>Deadlock is impossible because "a thread never holds the global lock and a local lock at the same time"</td><td><code>cc_jt_evict</code> holds both. Safety comes from the fixed order (table before job), which breaks circular wait</td><td><a href="03-threads-and-locks.html#s4">3 §4</a></td></tr>
-          <tr><td>Eviction is "a background loop" that "wakes up every 30 seconds"</td><td>It runs on the master thread when a connection is accepted at least 30 s after the last pass. An idle server never evicts</td><td><a href="06-part-1-network-ingestion.html#s2">Part 1 §2</a></td></tr>
-          <tr><td>The write lock freezes the table "for exactly one nanosecond"</td><td>Insert is brief, but eviction walks all 4,096 buckets and locks every job once: milliseconds at 100,000 jobs</td><td><a href="07-part-2-state-and-queues.html#s5">Part 2 §5</a></td></tr>
+          <tr><td>The <a class="tref" href="05-the-whole-system.html#t-task">task</a> <a class="tref" href="02-ipc-and-signals.html#t-message">message</a> contains "the UUID ticket and <a class="tref" href="00-the-problem.html#t-problem-statement">problem statement</a>"</td><td>The 80-byte task holds the ticket, flags, limits, <a class="tref" href="00-the-problem.html#t-seed">seed</a>, <a class="tref" href="05-the-whole-system.html#t-submission">submission</a> time and <a class="tref" href="00-the-problem.html#t-tolerance">tolerance</a>. All code and the problem statement stay in the ticket's directory.</td><td>7 §2</td></tr>
+          <tr><td>"186 concurrent requests" from 150 <a class="tref" href="05-the-whole-system.html#t-ai-pool">AI threads</a>, 16 <a class="tref" href="05-the-whole-system.html#t-execution-pool">execution threads</a> and 10 messages</td><td>Defaults are 32 AI threads, <a class="tref" href="01-processes-and-files.html#t-core">cores</a> ÷ 2 execution threads, and 64 messages asked for. On 4 cores: 162 <a class="tref" href="00-the-problem.html#t-llm">LLM</a> jobs or 66 supplied-reference jobs before 503s. The method (add up what is running and queued at each stage) is right.</td><td>7 §1</td></tr>
+          <tr><td>"A 16-core server can run exactly 16 execution threads"</td><td>It runs 8 by default: each job keeps two <a class="tref" href="03-threads-and-locks.html#t-cpu-bound">CPU-bound</a> processes busy.</td><td>8 §5</td></tr>
+          <tr><td>Blocked AI threads sleep "at the hardware level"; "hardware <a class="tref" href="02-ipc-and-signals.html#t-backpressure">backpressure</a>"</td><td>They are blocked inside <code>mq_send</code>, on a <a class="tref" href="01-processes-and-files.html#t-kernel">kernel</a> list of waiting <a class="tref" href="03-threads-and-locks.html#t-thread">threads</a>. That is the kernel's <a class="tref" href="02-ipc-and-signals.html#t-scheduler">scheduler</a>, not the hardware.</td><td>3 §10</td></tr>
+          <tr><td>AND instead of modulo means lookups run "at the physical speed limit"</td><td>True per operation (about 1 cycle against 20–40), but <a class="tref" href="07-part-2-state-and-queues.html#t-hash-function">hashing</a> 36 characters and comparing tickets cost far more. A good habit, not the big win.</td><td>7 §3</td></tr>
+          <tr><td>A waiting writer on the <a class="tref" href="03-threads-and-locks.html#t-rwlock">rwlock</a> "blocks new readers"</td><td>On Linux, by default, new readers still get in, so a steady stream of readers can keep a writer waiting.</td><td>3 §6</td></tr>
+          <tr><td><a class="tref" href="02-ipc-and-signals.html#t-deadlock">Deadlock</a> is impossible because "a thread never holds the global lock and a local lock at the same time"</td><td><code>cc_jt_evict</code> holds both. Safety comes from the fixed <a class="tref" href="03-threads-and-locks.html#t-lock-order">lock order</a> (table before job), which rules out circular wait.</td><td>3 §5</td></tr>
+          <tr><td><a class="tref" href="06-part-1-network-ingestion.html#t-eviction">Eviction</a> is "a background loop" that "wakes up every 30 seconds"</td><td>It runs on the master thread when a <a class="tref" href="04-network-and-event-loops.html#t-connection">connection</a> arrives at least 30 s after the last run. An idle server never evicts.</td><td>6 §2</td></tr>
+          <tr><td>The write lock freezes the table "for exactly one nanosecond"</td><td>Adding a job is brief, but eviction walks all 4,096 <a class="tref" href="07-part-2-state-and-queues.html#t-bucket">buckets</a> and locks every job once: milliseconds at 100,000 jobs.</td><td>7 §5</td></tr>
         </tbody>
       </table></div>
     </section>
 
     <section id="s3">
-      <h2>3. Worker pools and the engine</h2>
+      <h2>3. Worker pools and the test engine</h2>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>The notes say</th><th>The code does</th><th>See</th></tr></thead>
+        <thead><tr><th>The notes say</th><th>The code does</th><th>Page</th></tr></thead>
         <tbody>
-          <tr><td>With <code>CURLOPT_NOSIGNAL</code>, libcurl "spawns a hidden background thread" for DNS</td><td>The option only forbids signals. Whether DNS runs on a helper thread depends on how libcurl was built (the threaded resolver). With the synchronous resolver, DNS just can't be timed out</td><td><a href="08-part-3-worker-pools.html#s3">Part 3 §3</a></td></tr>
-          <tr><td><code>posix_spawnp</code> makes spawning "immune to how bloated RAM is"</td><td>It skips the page-table copy in the parent. The calling thread still waits until exec, and the new program still pays its full start-up. That's why tests use fork servers</td><td><a href="01-processes-and-files.html#s6">1 §6</a></td></tr>
-          <tr><td>pidfd is needed because of PID recycling; a pidfd is "cryptographic"</td><td>An unreaped child keeps its PID, so killing your own child before <code>waitpid</code> is always safe. The gain is a timed wait without signal handlers. A pidfd is a kernel handle, nothing cryptographic</td><td><a href="02-ipc-and-signals.html#s9">2 §9</a></td></tr>
-          <tr><td>"Linux caps PIDs at 32,768"</td><td>That's the kernel default for <code>pid_max</code>. Many 64-bit systems raise it to 4,194,304</td><td>—</td></tr>
-          <tr><td>Generator request payload shown as <code>[0x06] 12345\n</code></td><td>The length prefix is a 4-byte <code>uint32</code> (host byte order), not one byte</td><td><a href="09-part-4-fuzzing-engine.html#s4">Part 4 §4</a></td></tr>
-          <tr><td>Pipes plus memfd and <code>sendfile</code> are "zero-copy"</td><td><code>sendfile</code> avoids a user-space copy from the memfd into the pipe. The worker then <code>read</code>s the pipe into its buffer and copies the input into a request frame. Fewer copies, not zero</td><td><a href="02-ipc-and-signals.html#s3">2 §3</a></td></tr>
-          <tr><td>Each forked child is "a pristine, sandboxed clone"</td><td>Pristine memory, yes. Sandboxed, no: only rlimits apply. No namespaces, seccomp or cgroups, so a test can read files or use the network</td><td><a href="09-part-4-fuzzing-engine.html#s3">Part 4 §3</a></td></tr>
+          <tr><td>With <code>CURLOPT_NOSIGNAL</code>, <a class="tref" href="06-part-1-network-ingestion.html#t-libcurl">libcurl</a> "spawns a hidden background thread" for <a class="tref" href="08-part-3-worker-pools.html#t-dns">DNS</a></td><td>The option only forbids <a class="tref" href="02-ipc-and-signals.html#t-signal">signals</a>. Whether DNS runs on a helper thread depends on how libcurl was built. Without one, DNS just can't be timed out.</td><td>8 §3</td></tr>
+          <tr><td><code>posix_spawnp</code> makes starting programs "immune to how bloated RAM is"</td><td>It skips copying the caller's <a class="tref" href="01-processes-and-files.html#t-page-table">page table</a>. The caller still waits until <code>exec</code>, and the new program still pays its whole start-up. That is why tests use <a class="tref" href="05-the-whole-system.html#t-fork-server">fork servers</a>.</td><td>1 §7</td></tr>
+          <tr><td>A <a class="tref" href="02-ipc-and-signals.html#t-pidfd">pidfd</a> is needed because the <a class="tref" href="01-processes-and-files.html#t-pid">PID</a> "might be recycled"; a pidfd is "cryptographic"</td><td>A <a class="tref" href="01-processes-and-files.html#t-child">child</a> that hasn't been <a class="tref" href="01-processes-and-files.html#t-reap">reaped</a> keeps its PID (it is a <a class="tref" href="01-processes-and-files.html#t-zombie">zombie</a>), so sending your own child a signal before <code>waitpid</code> is always safe. The gain is waiting with a timeout, without a <a class="tref" href="02-ipc-and-signals.html#t-signal-handler">signal handler</a>. A pidfd is an <a class="tref" href="01-processes-and-files.html#t-fd">fd</a>, nothing cryptographic.</td><td>2 §10</td></tr>
+          <tr><td>"Linux caps PIDs at 32,768"</td><td>That is the kernel's default largest PID. Many <a class="tref" href="00-the-problem.html#t-64-bit">64-bit</a> systems raise it to 4,194,304.</td><td>—</td></tr>
+          <tr><td>The <a class="tref" href="00-the-problem.html#t-generator">generator</a>'s request shown as <code>[0x06] 12345\n</code></td><td>The length before the <a class="tref" href="00-the-problem.html#t-byte">bytes</a> is a 4-byte number, not one byte.</td><td>9 §4</td></tr>
+          <tr><td><a class="tref" href="02-ipc-and-signals.html#t-pipe">Pipes</a> plus <a class="tref" href="02-ipc-and-signals.html#t-memfd">memfd</a> and <code>sendfile</code> are "zero-copy"</td><td><code>sendfile</code> saves one copy, from the memfd into the pipe. The execution thread then reads the pipe into its <a class="tref" href="01-processes-and-files.html#t-buffer">buffer</a> and copies the <a class="tref" href="00-the-problem.html#t-input">input</a> into a request. Fewer copies, not none.</td><td>2 §5</td></tr>
+          <tr><td>Each forked child is "a pristine, sandboxed clone"</td><td>Pristine memory, yes. A <a class="tref" href="05-the-whole-system.html#t-sandbox">sandbox</a>, no: only <a class="tref" href="02-ipc-and-signals.html#t-rlimit">rlimits</a> apply, so a test program can read files or use the <a class="tref" href="04-network-and-event-loops.html#t-network">network</a>.</td><td>5 §4, 9 §3</td></tr>
         </tbody>
       </table></div>
     </section>
 
     <section id="s4">
       <h2>4. Checked and correct</h2>
-      <p>These headline numbers in the notes match <code>bench/results/</code> and the README: per-test cost 0.850 → 0.389 ms, a 10,000-test a+b job in 4.36 s on the M3 VM, 25/25 regression cases, the 2 MiB / 16 KiB / 50–10,000 ms / 16–4,096 MiB / 100,000-test limits, 32 AI threads, 3 attempts with 1 s and 2 s backoff, the 4 MiB response cap, and the reasons for fail-fast compilation order and for not batching tests into one process.</p>
+      <p>These headline numbers in the notes match <code>bench/results/</code> and the README: 0.850 → 0.389 ms per test; a 10,000-test job of adding two numbers in 4.36 s; 25/25 <a class="tref" href="11-results-and-takeaways.html#t-regression-suite">regression cases</a>; the 2 MiB, 16 KiB, 50–10,000 ms, 16–4,096 MiB and 100,000-test limits; 32 AI threads; 3 attempts with 1 s and 2 s waits between them; the 4 MiB reply cap; and the reasons for <a class="tref" href="00-the-problem.html#t-compiler">compiling</a> the <a class="tref" href="00-the-problem.html#t-candidate">candidate</a> first and for not running all tests in one process.</p>
     </section>
-
   </main>
   <div class="pager">
-    <a href="11-results-and-takeaways.html"><span class="lbl">Back</span>← Results</a>
+    <a href="11-results-and-takeaways.html"><span class="lbl">Back</span>← 11 · Results</a>
     <a class="next" href="index.html"><span class="lbl">Next</span>Contents →</a>
   </div>
 </div>

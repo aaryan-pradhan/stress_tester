@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Part 2: State and Queues · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>7 · Queues and the job table · Code Evaluation Server</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <link rel="stylesheet" href="style.css">
@@ -12,226 +12,161 @@
 <script defer src="render.js"></script>
 </head>
 <body>
-<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="offline-note">Formulas are drawn by KaTeX, which loads from the internet. Without a connection they show as raw text.</div>
 <div class="page">
   <header class="masthead">
-    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Part 2 · State and queues</span></div>
-    <span class="stage-tag">Level 2 · Part 2 of 5</span>
-    <h1 class="title">Queues and the job state table</h1>
-    <p class="dek">The layer that connects the master thread to the worker pools: two bounded kernel queues that carry tasks and push back when full, and one shared hash map that every thread reads and writes without corrupting it or freeing a job someone is still using.</p>
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">7 · Queues and the job table</span></div>
+    <span class="stage-tag">Page 7 of 12 · Layer 2 of 5</span>
+    <h1 class="title">Queues and the job table</h1>
+    <p class="dek">The two message queues that carry tasks from the master thread to the pools, and the job table that every thread reads and writes without corrupting it or deleting a job someone is still using.</p>
+    <p class="defines"><span class="box-label">Defines</span><a href="#t-padding">Padding</a>, <a href="#t-hash-function">Hash function</a>, <a href="#t-bucket">Bucket</a>, <a href="#t-hash-table">Hash table</a>, <a href="#t-xor">XOR</a>, <a href="#t-fnv-1a">FNV-1a</a>, <a href="#t-ttl">TTL</a></p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>POSIX message queues from <a href="02-ipc-and-signals.html#s4">page 2, section 4</a> · mutexes, lock order, rwlocks, condition variables and reference counts from <a href="03-threads-and-locks.html#s3">page 3, sections 3–7</a> · the submit path from <a href="06-part-1-network-ingestion.html#s8">Part 1, section 8</a>.</div>
-
-    <section id="s0">
-      <div class="spec-quote">
-        <span class="box-label">Architecture brief · State and Queues</span>
-        <blockquote>"Two bounded POSIX message queues decouple ingestion from processing to provide natural backpressure. Job states are tracked in a thread-safe, separate-chaining hash map protected by a read-write lock, with individual mutexes for each ticket."</blockquote>
-      </div>
-    </section>
-
     <section id="s1">
-      <h2>1. Two queues, and what "backpressure" means here</h2>
+      <h2>1. Two queues, and how backpressure spreads</h2>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Queue</th><th>Producers</th><th>Consumers</th><th>How producers send</th></tr></thead>
         <tbody>
-          <tr><td><code>/ccs_ai_tasks</code></td><td>master thread, for jobs without an oracle</td><td>32 AI threads</td><td>try-send: <code>503</code> to the client if full</td></tr>
-          <tr><td><code>/ccs_exec_tasks</code></td><td>master thread (oracle supplied); AI threads (after generation)</td><td>execution threads (2 on 4 CPUs)</td><td>master: try-send; AI threads: <strong>blocking</strong> send</td></tr>
+          <tr><td><code>/ccs_ai_tasks</code></td><td>the <a class="tref" href="05-the-whole-system.html#t-master-thread">master thread</a>, for <a class="tref" href="05-the-whole-system.html#t-job">jobs</a> without a <a class="tref" href="00-the-problem.html#t-reference">reference</a></td><td>the 32 <a class="tref" href="05-the-whole-system.html#t-ai-pool">AI threads</a></td><td>send or fail at once; 503 to the <a class="tref" href="00-the-problem.html#t-client">client</a> if full</td></tr>
+          <tr><td><code>/ccs_exec_tasks</code></td><td>the master thread (reference supplied); AI threads (after the <a class="tref" href="00-the-problem.html#t-llm">LLM</a> wrote one)</td><td>the <a class="tref" href="05-the-whole-system.html#t-execution-pool">execution threads</a> (2 on 4 <a class="tref" href="01-processes-and-files.html#t-core">cores</a>)</td><td>master: send or fail at once; AI threads: <a class="tref" href="02-ipc-and-signals.html#t-block">blocking</a> <code>mq_send</code></td></tr>
         </tbody>
       </table></div>
-      <p>Consumers block in <code>mq_receive</code>, so an idle pool uses no CPU, and each message goes to exactly one consumer, so two workers never run the same job. Both queues ask for depth 64 (it becomes 10 if the kernel's <code>msg_max</code> isn't raised).</p>
-      <p><strong>Backpressure</strong> is how a full downstream stage slows the stages upstream of it, instead of letting work pile up without limit. Here it cascades backwards:</p>
+      <p><a class="tref" href="02-ipc-and-signals.html#t-consumer">Consumers</a> block in <code>mq_receive</code>, so an idle <a class="tref" href="03-threads-and-locks.html#t-thread-pool">pool</a> uses no <a class="tref" href="01-processes-and-files.html#t-cpu">CPU</a>, and each <a class="tref" href="05-the-whole-system.html#t-task">task</a> goes to exactly one consumer, so two <a class="tref" href="03-threads-and-locks.html#t-worker">workers</a> never run the same job. Both <a class="tref" href="02-ipc-and-signals.html#t-message-queue">queues</a> ask for 64 <a class="tref" href="02-ipc-and-signals.html#t-message">messages</a> (10 if the <a class="tref" href="01-processes-and-files.html#t-kernel">kernel</a> setting isn't raised).</p>
+      <p>When the execution pool can't keep up, <a class="tref" href="02-ipc-and-signals.html#t-backpressure">backpressure</a> travels backwards:</p>
       <ol>
-        <li>Execution threads are busy with long jobs; the <strong>execution queue fills</strong>.</li>
-        <li>AI threads that finish generating call a <em>blocking</em> <code>mq_send</code> and fall asleep inside it. While asleep they stop taking new tasks, so they stop making new LLM calls. That's deliberate: finished references wait their turn instead of piling up.</li>
-        <li>With AI threads stuck, the <strong>AI queue fills</strong>.</li>
-        <li>The master's <em>try</em>-send fails at once, and the client gets <code>503</code>. The master itself never sleeps, so <code>/healthz</code> and ticket lookups keep working.</li>
+        <li>Every execution thread is busy with a long job, and the execution queue fills.</li>
+        <li>An AI thread that finishes its LLM request calls the blocking <code>mq_send</code> and blocks. While blocked it takes no new task, so it sends no new LLM request.</li>
+        <li>With AI threads blocked, the AI queue fills.</li>
+        <li>The master thread's send-or-fail call fails, and the client gets 503. The master thread itself never blocks, so <a class="tref" href="05-the-whole-system.html#t-ticket">ticket</a> lookups and <code>/healthz</code> keep working.</li>
       </ol>
-      <div class="worked">
-        <span class="box-label">Worked example · how many jobs fit before 503s start (4 CPUs, msg_max 64)</span>
-        <p><strong>Jobs that need the LLM:</strong> 2 running on execution threads + 64 in the execution queue + 32 held by AI threads (calling the LLM or blocked on send) + 64 in the AI queue = <strong>162</strong>.</p>
-        <p><strong>Jobs with a supplied oracle</strong> only ever use the execution queue: 2 + 64 = <strong>66</strong>.</p>
-        <p><strong>How long is that wait?</strong> With 10,000-test a+b jobs taking ~4.4 s, 2 threads finish \(2 / 4.4 \approx 0.45\) jobs/s, so a full execution queue is \(64 / 0.45 \approx 141\) s of backlog. Rejecting job 67 with a 503 is kinder than accepting it for a 2–3 minute wait.</p>
-      </div>
-      <div class="callout impl">
-        <span class="box-label">Correction to the study notes</span>
-        <p>The notes compute "186 concurrent requests" from 150 AI threads, 16 cores and depth 10, and say full queues return "429 or 503". This server defaults to <strong>32</strong> AI threads and <strong>cores ÷ 2</strong> execution threads (16 cores → 8), asks for depth <strong>64</strong>, and always returns <strong>503</strong>. The <em>method</em> in the notes (add up running + queued at each stage) is right. Redo it with these numbers.</p>
-      </div>
-      <p><strong>The message itself</strong> is a fixed-size <code>cc_task_t</code> (<code>include/common.h</code>), 80 bytes on 64-bit Linux:</p>
-      <div class="tbl-wrap"><table>
-        <thead><tr><th>Field</th><th>Type</th><th>Bytes (offset)</th><th>Meaning</th></tr></thead>
-        <tbody>
-          <tr><td><code>ticket</code></td><td>char[37]</td><td>37 (0) + 3 padding</td><td>UUID text + NUL: the key into the job table and the ticket directory</td></tr>
-          <tr><td><code>flags</code></td><td>uint32</td><td>4 (40)</td><td>bit 0 = <code>CC_TASK_HAS_REFERENCE</code></td></tr>
-          <tr><td><code>tests</code>, <code>time_limit_ms</code>, <code>memory_limit_mb</code></td><td>uint32 × 3</td><td>12 (44)</td><td>limits from the request</td></tr>
-          <tr><td><code>seed</code></td><td>uint64</td><td>8 (56)</td><td>job seed</td></tr>
-          <tr><td><code>submitted_us</code></td><td>uint64</td><td>8 (64)</td><td>monotonic submit time, for <code>queued_ms</code></td></tr>
-          <tr><td><code>float_tolerance</code></td><td>double</td><td>8 (72)</td><td>comparator tolerance</td></tr>
-        </tbody>
-      </table></div>
-      <p>The 3 padding bytes after <code>ticket</code> exist because the compiler aligns each <code>uint32</code> to a multiple of 4. \(40 + 4 + 12 + 8 + 8 + 8 = 80\). A receiver checks <code>n == sizeof(cc_task_t)</code> and ignores anything else.</p>
-      <div class="callout impl">
-        <span class="box-label">Be careful · why kernel queues inside one process?</span>
-        <p>Both ends of each queue live in the same process, so a mutex-and-condition-variable queue would work too, and would be slightly faster: no syscall and no copy per message. The POSIX queues buy a hard bound with blocking and try-send built in, depth observable from outside (<code>mq_getattr</code>, reported by <code>/healthz</code>), and the option to move a pool into a separate process later. The costs are the 256-byte message limit (code travels on disk, not in messages) and the default <code>msg_max</code> of 10. "I chose POSIX queues for bounded blocking hand-off and observability; an in-process queue would also have been reasonable" is the honest answer.</p>
+      <div class="worked"><span class="box-label">Worked example · how many jobs fit before 503s start (4 cores, 64 messages)</span>
+        <p>Jobs needing the LLM: 2 running in execution threads + 64 in the execution queue + 32 held by AI threads + 64 in the AI queue = <strong>162</strong>.</p>
+        <p>Jobs with a supplied reference use only the execution queue: 2 + 64 = <strong>66</strong>.</p>
+        <p>How long is that queue? A 10,000-test job of adding two numbers takes about 4.4 s, so 2 <a class="tref" href="03-threads-and-locks.html#t-thread">threads</a> finish about \(2 / 4.4 \approx 0.45\) jobs per second, and 64 queued jobs are about \(64 / 0.45 \approx 141\) s of waiting. A 503 for job 67 is better than accepting it for a 2–3 minute wait.</p>
       </div>
     </section>
 
     <section id="s2">
-      <h2>2. The job table: a separate-chaining hash map</h2>
-      <p><code>cc_jobtable_t</code> (<code>src/jobtable.c</code>) is an array of 4,096 <em>bucket heads</em>. Each head starts a linked list of the jobs whose ticket hashes to that bucket (<em class="term">separate chaining</em>). A lookup hashes the ticket, picks the bucket, and walks that one short list comparing tickets.</p>
-      <div class="eq">
-        \[ h_0 = 14695981039346656037, \qquad h_{i} = (h_{i-1} \oplus c_i) \times 1099511628211 \bmod 2^{64}, \qquad \text{bucket} = h_{36} \mathbin{\&amp;} (4096 - 1) \]
-        <p class="note">This is FNV-1a over the 36 characters \(c_i\) of the ticket; \(\oplus\) is XOR. The final <code>&amp;</code> keeps the low 12 bits.</p>
-      </div>
-      <p><strong>The power-of-two trick.</strong> <code>cc_jt_init</code> rounds the bucket count up to a power of two (<code>while (n &lt; nbuckets) n &lt;&lt;= 1;</code>, so 3,000 would become 4,096). For a power of two \(N\), <code>h &amp; (N-1)</code> equals <code>h % N</code>. \(4095 = \) <code>0b111111111111</code>, so the AND just keeps the last 12 bits, the binary version of "the remainder mod 100 is the last two digits".</p>
-      <div class="callout impl">
-        <span class="box-label">Correction to the study notes · how much the mask saves</span>
-        <p>An AND takes about 1 cycle and a 64-bit division about 20–40 on many CPUs (the compiler can't simplify <code>%</code> here because the bucket count is only known at run time). True, but hashing the 36-character ticket already costs 36 multiply steps, plus a string comparison per chain entry. The mask is a good free habit, not "operating at the physical speed limit".</p>
-      </div>
-      <div class="worked">
-        <span class="box-label">Worked example · how long do chains get?</span>
-        <p>With \(n\) jobs spread evenly over 4,096 buckets the average chain holds \(n / 4096\). At 1,000 jobs that's 0.24, so most lookups touch at most one entry. At the cap of 100,000 jobs it's \(\approx 24.4\) string comparisons per lookup. The table never resizes, because resizing needs the write lock for the whole rehash. That's fine at this scale; a production table would resize or size the array from <code>CC_MAX_JOBS</code>.</p>
-      </div>
+      <h2>2. The task: 80 bytes</h2>
+      <p class="def"><dfn id="t-padding">Padding</dfn> Unused <a class="tref" href="00-the-problem.html#t-byte">bytes</a> the <a class="tref" href="00-the-problem.html#t-compiler">compiler</a> puts inside a C struct so that each field starts at an address that is a multiple of its size (a 4-byte number at a multiple of 4). CPUs read such fields faster, and some require it.</p>
       <div class="tbl-wrap"><table>
-        <caption>One entry: cc_job_t (include/jobtable.h)</caption>
-        <thead><tr><th>Field</th><th>Protected by</th><th>Purpose</th></tr></thead>
+        <caption><code>cc_task_t</code>, <code>include/common.h</code></caption>
+        <thead><tr><th>Field</th><th>Type</th><th>Bytes (starts at)</th><th>Meaning</th></tr></thead>
         <tbody>
-          <tr><td><code>ticket</code>, <code>created_us</code></td><td>never change after insert</td><td>identity</td></tr>
-          <tr><td><code>next</code></td><td>table rwlock</td><td>bucket chain</td></tr>
-          <tr><td><code>state</code>, <code>tests_done</code>, <code>tests_total</code>, <code>finished_us</code>, <code>result_json</code></td><td>the job's <code>mu</code></td><td>status and final output</td></tr>
-          <tr><td><code>cv</code></td><td>paired with <code>mu</code></td><td>wakes waiters when the job becomes terminal</td></tr>
-          <tr><td><code>refs</code></td><td>atomic</td><td>how many threads currently hold a pointer to this job</td></tr>
+          <tr><td><code>ticket</code></td><td><code>char[37]</code></td><td>37 (0) + 3 padding</td><td>the ticket's 36 characters and a closing <code>'\0'</code></td></tr>
+          <tr><td><code>flags</code></td><td><code>uint32_t</code></td><td>4 (40)</td><td><a class="tref" href="00-the-problem.html#t-bit">bit</a> 0: a reference was supplied</td></tr>
+          <tr><td><code>tests</code>, <code>time_limit_ms</code>, <code>memory_limit_mb</code></td><td>3 × <code>uint32_t</code></td><td>12 (44)</td><td>limits from the request</td></tr>
+          <tr><td><code>seed</code></td><td><code>uint64_t</code></td><td>8 (56)</td><td>the job's <a class="tref" href="00-the-problem.html#t-seed">seed</a></td></tr>
+          <tr><td><code>submitted_us</code></td><td><code>uint64_t</code></td><td>8 (64)</td><td><a class="tref" href="02-ipc-and-signals.html#t-clock-monotonic">monotonic</a> time of the <a class="tref" href="05-the-whole-system.html#t-submission">submission</a>, to report queue waiting time</td></tr>
+          <tr><td><code>float_tolerance</code></td><td><code>double</code></td><td>8 (72)</td><td><a class="tref" href="00-the-problem.html#t-tolerance">tolerance</a> for comparing <a class="tref" href="00-the-problem.html#t-output">outputs</a></td></tr>
         </tbody>
       </table></div>
+      <p>\(40 + 4 + 12 + 8 + 8 + 8 = 80\). A receiver checks that it got exactly <code>sizeof(cc_task_t)</code> bytes and ignores anything else.</p>
+      <div class="callout impl"><span class="box-label">Be careful · why kernel queues inside one <a class="tref" href="01-processes-and-files.html#t-process">process</a>?</span><p>Both ends of each queue are in the same process, so a queue built from a <a class="tref" href="03-threads-and-locks.html#t-mutex">mutex</a> and a <a class="tref" href="03-threads-and-locks.html#t-condition-variable">condition variable</a> would work too, and would be a little faster (no <a class="tref" href="01-processes-and-files.html#t-system-call">system call</a> per task). The POSIX queues give a fixed size limit, blocking and send-or-fail built in, and a count of waiting messages anyone can read (shown by <code>/healthz</code>). They cost the 256-byte message limit and the kernel's default limit of 10 messages. "I chose POSIX queues for a bounded, blocking hand-off I can observe; an in-process queue would also have been reasonable" is the honest answer.</p></div>
     </section>
 
     <section id="s3">
-      <h2>3. Two tiers of locks, and every operation</h2>
-      <p>There are two different things to protect, so there are two kinds of lock:</p>
-      <ul>
-        <li><strong>The structure</strong> (bucket array, <code>next</code> pointers, count): one <code>pthread_rwlock_t</code> for the whole table. Many lookups can run at once; insert and evict are exclusive and brief.</li>
-        <li><strong>The contents of one job</strong> (state, progress, result): that job's own <code>pthread_mutex_t</code>. Fifty workers can update fifty different jobs at the same time without contending.</li>
-      </ul>
+      <h2>3. The job table is a hash table</h2>
+      <p class="def"><dfn id="t-hash-function" data-also="hash|hashes|hashing|hashed">Hash function</dfn> A function that turns a key (here, a ticket) into a number, always the same number for the same key, with different keys spread evenly over the possible numbers.</p>
+      <p class="def"><dfn id="t-bucket" data-also="buckets">Bucket</dfn> One slot of an array, chosen for a key by hashing the key. Here each bucket is the start of a linked list of the jobs whose tickets hash to it. Keeping colliding keys in a list like this is called <em>separate chaining</em>.</p>
+      <p class="def"><dfn id="t-hash-table" data-also="hash map|hash tables">Hash table</dfn> An array of buckets. To find a key, hash it, use the result to pick a bucket, and look only in that bucket. With keys spread evenly, each bucket holds few entries, so a lookup is fast however many entries there are.</p>
+      <p class="def"><dfn id="t-xor">XOR</dfn> Exclusive or, written <code>^</code> in C and \(\oplus\) in maths: compares two numbers bit by bit, giving 1 where the bits differ and 0 where they match.</p>
+      <p class="def"><dfn id="t-fnv-1a">FNV-1a</dfn> A simple, fast hash function. Start from a fixed <a class="tref" href="00-the-problem.html#t-64-bit">64-bit number</a>; for each character, XOR it in, then multiply by a fixed prime.</p>
+      <div class="eq">\[ h_0 = 14695981039346656037, \qquad h_i = (h_{i-1} \oplus c_i) \times 1099511628211 \bmod 2^{64}, \qquad \text{bucket} = h_{36} \mathbin{\&amp;} 4095 \]<p class="note">\(c_i\) is the \(i\)-th of the ticket's 36 characters. <code>mod 2^64</code> happens by itself: a 64-bit number simply drops what doesn't fit.</p></div>
+      <p><strong>Why <code>&amp; 4095</code>.</strong> <code>cc_jt_init</code> rounds the number of buckets up to a power of two, 4,096. For a power of two <em>N</em>, <code>h &amp; (N-1)</code> equals <code>h % N</code>: 4,095 is twelve 1-bits, so the AND keeps the last 12 bits of <em>h</em>, which is its remainder when divided by 4,096. An AND takes about 1 CPU cycle; a 64-bit division takes 20–40. That is a free saving, but small next to hashing 36 characters and comparing tickets.</p>
+      <div class="worked"><span class="box-label">Worked example · how long do the lists get?</span>
+        <p>With <em>n</em> jobs spread evenly over 4,096 buckets, a list holds \(n / 4096\) on average. At 1,000 jobs that is 0.24, so most lookups compare at most one ticket. At the maximum of 100,000 jobs it is about 24. The table never grows, because growing would need the whole table <a class="tref" href="03-threads-and-locks.html#t-lock">locked</a> while every job moves. That is fine at this size.</p>
+      </div>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>Function</th><th>Called by</th><th>Locks and effect</th></tr></thead>
+        <caption>One job, <code>cc_job_t</code> (<code>include/jobtable.h</code>)</caption>
+        <thead><tr><th>Field</th><th>Protected by</th><th>Purpose</th></tr></thead>
         <tbody>
-          <tr><td><code>cc_jt_create</code></td><td>master (submit)</td><td>builds the job (mutex, monotonic condvar, <code>refs = 1</code>) <em>before</em> locking; then table write: refuse past <code>CC_MAX_JOBS</code>, insert at chain head</td></tr>
-          <tr><td><code>cc_jt_acquire</code> / <code>cc_jt_release</code></td><td>everyone</td><td>table read during the lookup, <code>refs + 1</code> before unlocking / <code>refs − 1</code> (no lock)</td></tr>
-          <tr><td><code>cc_jt_set_state</code>, <code>cc_jt_set_progress</code></td><td>AI and execution workers</td><td>job <code>mu</code>; state ignored once terminal; no wake-up</td></tr>
-          <tr><td><code>cc_jt_publish</code></td><td>verdict publisher, error paths</td><td>job <code>mu</code>; store state + result once; <code>pthread_cond_broadcast</code></td></tr>
-          <tr><td><code>cc_jt_wait</code></td><td>waiters</td><td>job <code>mu</code>; <code>pthread_cond_timedwait</code> loop</td></tr>
-          <tr><td><code>cc_jt_snapshot</code></td><td><code>GET /api/tickets/&lt;id&gt;</code></td><td>job <code>mu</code>; copy fields (and the result if terminal)</td></tr>
-          <tr><td><code>cc_jt_evict</code></td><td>master, at most every 30 s</td><td>table write, then each job's <code>mu</code> briefly (lock order: table before job)</td></tr>
+          <tr><td><code>ticket</code>, <code>created_us</code></td><td>never change</td><td>identity</td></tr>
+          <tr><td><code>next</code></td><td>the table's <a class="tref" href="03-threads-and-locks.html#t-rwlock">rwlock</a></td><td>the bucket's list</td></tr>
+          <tr><td><code>state</code>, <code>tests_done</code>, <code>tests_total</code>, <code>finished_us</code>, <code>result_json</code></td><td>the job's mutex <code>mu</code></td><td>status and final result</td></tr>
+          <tr><td><code>cv</code></td><td>used with <code>mu</code></td><td>condition variable that wakes <a class="tref" href="05-the-whole-system.html#t-waiter">waiters</a> when the <a class="tref" href="00-the-problem.html#t-verdict">verdict</a> is stored</td></tr>
+          <tr><td><code>refs</code></td><td><a class="tref" href="03-threads-and-locks.html#t-atomic-operation">atomic operations</a></td><td>the job's <a class="tref" href="03-threads-and-locks.html#t-reference-count">reference count</a></td></tr>
         </tbody>
       </table></div>
-      <p>Two rules keep verdicts final. <code>cc_jt_set_state</code> ignores updates once a job is terminal, and <code>cc_jt_publish</code> ignores (and frees) a second result. A late "RUNNING" from some thread can never overwrite "ACCEPTED".</p>
-      <p>Progress updates don't broadcast. Waiters only care about the final verdict, and waking every waiter 20 times per job (every 500 of 10,000 tests) would be pure overhead. A client that wants progress asks with a plain <code>GET</code>.</p>
-      <div class="figure">
-        <svg viewBox="0 0 640 170" width="640" height="170" role="img" aria-label="Job state machine">
-          <g font-family="IBM Plex Mono, monospace" font-size="11">
-          <rect x="10" y="60" width="90" height="36" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="55" y="83" text-anchor="middle" fill="var(--accent)">QUEUED</text>
-          <rect x="140" y="10" width="110" height="36" rx="6" fill="var(--spec-soft)" stroke="var(--spec)"/><text x="195" y="33" text-anchor="middle" fill="var(--spec)">GENERATING</text>
-          <rect x="290" y="60" width="100" height="36" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="340" y="83" text-anchor="middle" fill="var(--accent)">COMPILING</text>
-          <rect x="420" y="60" width="90" height="36" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="465" y="83" text-anchor="middle" fill="var(--accent)">RUNNING</text>
-          <rect x="535" y="60" width="95" height="36" rx="6" fill="var(--good-soft)" stroke="var(--good)"/><text x="582" y="78" text-anchor="middle" fill="var(--good)">terminal</text><text x="582" y="91" text-anchor="middle" fill="var(--ink-soft)" font-size="9">verdict</text>
-          <line x1="100" y1="78" x2="290" y2="78" stroke="var(--ink-soft)" stroke-width="1.5"/><text x="195" y="94" text-anchor="middle" fill="var(--ink-soft)" font-size="10">oracle supplied</text>
-          <path d="M 80 60 Q 100 28 140 28" fill="none" stroke="var(--spec)" stroke-width="1.5"/>
-          <path d="M 195 46 Q 150 60 100 70" fill="none" stroke="var(--spec)" stroke-width="1.5" stroke-dasharray="4 3"/><text x="118" y="55" fill="var(--spec)" font-size="9">back to QUEUED</text>
-          <line x1="390" y1="78" x2="420" y2="78" stroke="var(--ink-soft)" stroke-width="1.5"/>
-          <line x1="510" y1="78" x2="535" y2="78" stroke="var(--ink-soft)" stroke-width="1.5"/>
-          <path d="M 250 28 Q 590 20 585 60" fill="none" stroke="var(--impl)" stroke-width="1.2" stroke-dasharray="3 3"/><text x="430" y="18" fill="var(--impl)" font-size="9">LLM_ERROR</text>
-          <path d="M 340 96 Q 460 150 575 96" fill="none" stroke="var(--impl)" stroke-width="1.2" stroke-dasharray="3 3"/><text x="400" y="145" fill="var(--impl)" font-size="9">COMPILE_ERROR / REFERENCE_ERROR</text>
-          </g>
-        </svg>
-        <figcaption>After generation the AI thread sets the job back to QUEUED while it waits in the execution queue.</figcaption>
-      </div>
     </section>
 
     <section id="s4">
-      <h2>4. One job, three threads, no lost wake-up</h2>
-      <div class="worked">
-        <span class="box-label">Worked example · a publish racing a new waiter</span>
-        <p>Waiter W1 has been asleep on ticket T for 3 s. Execution thread E finishes T's last test and calls <code>cc_jt_publish</code>. At the same moment a second client asks for <code>?wait=1</code> on T, and the master starts waiter W2.</p>
+      <h2>4. Two levels of lock</h2>
+      <p>Two different things need protecting, so there are two kinds of lock:</p>
+      <ul>
+        <li><strong>The table's structure</strong> (bucket array, <code>next</code> pointers, count): one rwlock for the whole table. Many lookups at once; adding and evicting take it alone, briefly.</li>
+        <li><strong>One job's contents</strong> (state, progress, result): that job's own mutex. Fifty workers can update fifty different jobs at the same time without waiting for each other. And a condition variable needs a mutex, not an rwlock.</li>
+      </ul>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Function</th><th>Called by</th><th>Locks, and what it does</th></tr></thead>
+        <tbody>
+          <tr><td><code>cc_jt_create</code></td><td>master thread</td><td>builds the job (mutex, condition variable on the monotonic clock, reference count 1) first; then the table's write lock: refuse past 100,000 jobs, else add it to its bucket's list</td></tr>
+          <tr><td><code>cc_jt_acquire</code> / <code>cc_jt_release</code></td><td>everyone</td><td>read lock during the lookup, add 1 to the reference count before unlocking / subtract 1, no lock</td></tr>
+          <tr><td><code>cc_jt_set_state</code>, <code>cc_jt_set_progress</code></td><td>workers</td><td>the job's mutex; a state change is ignored once the verdict is stored; no wake-up</td></tr>
+          <tr><td><code>cc_jt_publish</code> (the <a class="tref" href="05-the-whole-system.html#t-verdict-publisher">verdict publisher</a>)</td><td>execution threads, error paths</td><td>the job's mutex; store state and result once; <code>pthread_cond_broadcast</code></td></tr>
+          <tr><td><code>cc_jt_wait</code></td><td>waiters</td><td>the job's mutex; <code>pthread_cond_timedwait</code> in a <code>while</code> loop</td></tr>
+          <tr><td><code>cc_jt_snapshot</code></td><td><code>GET /api/tickets/&lt;ticket&gt;</code></td><td>the job's mutex; copy the fields</td></tr>
+          <tr><td><code>cc_jt_evict</code></td><td>master thread, at most every 30 s</td><td>table write lock, then each job's mutex briefly: the <a class="tref" href="03-threads-and-locks.html#t-lock-order">lock order</a>, table before job</td></tr>
+        </tbody>
+      </table></div>
+      <p>Two rules keep a verdict final. <code>cc_jt_set_state</code> ignores changes once a verdict is stored, and <code>cc_jt_publish</code> ignores (and frees) a second result. A late "RUNNING" from some thread can never overwrite "ACCEPTED".</p>
+      <p>Progress updates don't broadcast. Waiters only need the verdict; waking every waiter 20 times per job (every 500 of 10,000 <a class="tref" href="00-the-problem.html#t-test">tests</a>) would be wasted work. A client that wants progress asks with <code>GET</code>.</p>
+      <div class="worked"><span class="box-label">Worked example · a verdict racing a new waiter</span>
+        <p>Waiter W1 has been blocked on job T for 3 s. Execution thread E finishes T's last test. At the same moment a client asks <code>GET /api/tickets/T?wait=1</code> and the master thread starts waiter W2.</p>
         <ol>
-          <li>E locks T's <code>mu</code>, sets <code>state = ACCEPTED</code>, stores the JSON, broadcasts, unlocks.</li>
-          <li>W1, woken by the broadcast, retakes <code>mu</code>, sees a terminal state, <code>strdup</code>s the JSON, unlocks, and only then writes to its socket.</li>
-          <li>W2 locks <code>mu</code> either <em>before</em> step 1, so it finds T unfinished, sleeps, and step 1's broadcast wakes it; or <em>after</em> step 1, so it finds T finished and never sleeps. No ordering lets W2 sleep through the broadcast, because checking and publishing both need <code>mu</code>.</li>
+          <li>E locks T's mutex, stores <code>ACCEPTED</code> and the <a class="tref" href="04-network-and-event-loops.html#t-json">JSON</a>, broadcasts, unlocks.</li>
+          <li>W1 wakes, takes the mutex back, sees a verdict, copies the JSON, unlocks, and only then writes to its <a class="tref" href="04-network-and-event-loops.html#t-socket">socket</a>.</li>
+          <li>W2 takes the mutex either before step 1 (it sees no verdict, blocks, and step 1's broadcast wakes it) or after (it sees the verdict and never blocks). No order lets W2 block through the broadcast, because checking and storing both need the mutex.</li>
         </ol>
+        <p>Step 2 copies under the lock and writes to the <a class="tref" href="04-network-and-event-loops.html#t-network">network</a> after unlocking. Holding the job's mutex during a send that could take 10 s would hold up the publisher and every lookup of that job.</p>
       </div>
-      <p>Note step 2: the waiter <em>copies</em> the result under the lock and does the slow network write after unlocking. Holding a job's mutex during a <code>send</code> that could take 10 s would block the publisher and every snapshot of that job.</p>
     </section>
 
     <section id="s5">
-      <h2>5. Lifetime: reference counts and eviction</h2>
-      <p>Follow <code>refs</code> through one job submitted with <code>wait: true</code> and no oracle:</p>
+      <h2>5. How long a job lives: reference counts and eviction</h2>
+      <p>The reference count of one job submitted with <code>"wait": true</code> and no reference:</p>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>Moment</th><th>Who</th><th><code>refs</code></th></tr></thead>
+        <thead><tr><th>Moment</th><th>Who</th><th>refs</th></tr></thead>
         <tbody>
-          <tr><td><code>cc_jt_create</code></td><td>master (this request's reference)</td><td>1</td></tr>
-          <tr><td><code>start_waiter</code> succeeds</td><td>reference passes to the waiter</td><td>1</td></tr>
-          <tr><td>AI thread <code>cc_jt_acquire</code></td><td>AI thread</td><td>2</td></tr>
-          <tr><td>AI thread forwards the task, <code>cc_jt_release</code></td><td></td><td>1</td></tr>
-          <tr><td>execution thread <code>cc_jt_acquire</code> in <code>run_job</code></td><td>execution thread</td><td>2</td></tr>
-          <tr><td>verdict published, <code>cc_jt_release</code></td><td></td><td>1</td></tr>
-          <tr><td>waiter sends the verdict, <code>cc_jt_release</code></td><td></td><td>0</td></tr>
+          <tr><td><code>cc_jt_create</code></td><td>master thread</td><td>1</td></tr>
+          <tr><td>the waiter starts; the master thread's count passes to it</td><td>waiter</td><td>1</td></tr>
+          <tr><td>an AI thread acquires it</td><td>AI thread</td><td>2</td></tr>
+          <tr><td>the AI thread sends the task on and releases</td><td></td><td>1</td></tr>
+          <tr><td>an execution thread acquires it in <code>run_job</code></td><td>execution thread</td><td>2</td></tr>
+          <tr><td>verdict published, released</td><td></td><td>1</td></tr>
+          <tr><td>the waiter sends the verdict and releases</td><td></td><td>0</td></tr>
         </tbody>
       </table></div>
-      <p>With <code>wait: false</code> the master releases its reference right after replying <code>202</code>, so a queued job can sit at <code>refs == 0</code>. That's safe, because eviction only ever frees <em>terminal</em> jobs.</p>
-      <p><strong>Eviction.</strong> A finished job stays in memory for <code>CC_JOB_TTL_S</code> (3,600 s) so clients can fetch the result again. <code>cc_jt_evict</code> takes the table <em>write</em> lock, walks every bucket, and for each job briefly locks its <code>mu</code> to read <code>state</code> and <code>finished_us</code>. It unlinks and frees a job only if all three hold: terminal, finished more than the TTL ago, and <code>refs == 0</code>. The walk uses a pointer-to-pointer (<code>cc_job_t **link</code>) so removing from the middle of a chain needs no "previous" variable.</p>
-      <p>Why <code>refs == 0</code> can be trusted: new references are only created by <code>cc_jt_acquire</code>, which needs the <em>read</em> lock, and eviction holds the <em>write</em> lock. So nobody can take a new reference during the sweep, and once a job is unlinked nobody can find it again.</p>
-      <div class="worked">
-        <span class="box-label">Worked example · the use-after-free that refs prevents</span>
-        <p>A job finished 59 min 59 s ago (TTL 60 min). A client sends <code>GET /api/tickets/T?wait=1</code>. The master finds T and starts a waiter W with the pointer, then goes back to <code>accept</code>. W is now copying the 2 KB result with <code>strdup</code> under T's mutex. Two seconds later a new connection arrives, 30 s have passed since the last sweep, and the master runs eviction: T is terminal and past its TTL.</p>
-        <p><strong>Without W's reference</strong> (<code>refs == 0</code>): eviction frees T, including the mutex W is holding and the string W is copying. W then touches freed memory: a crash, or a reply full of garbage. <strong>With it</strong> (<code>refs == 1</code>): eviction skips T this round, W finishes and releases, and the next sweep frees T. Every thread that keeps a job pointer beyond one locked lookup must hold a reference. That's why <em>every</em> holder acquires.</p>
+      <p>With <code>"wait": false</code> the master thread releases right after answering 202, so a queued job can sit at 0. That is safe: <a class="tref" href="06-part-1-network-ingestion.html#t-eviction">eviction</a> only ever deletes jobs that have a verdict.</p>
+      <p class="def"><dfn id="t-ttl">TTL</dfn> Time to live: how long a finished job is kept so clients can fetch its result again. Here 3,600 s (<code>CC_JOB_TTL_S</code>).</p>
+      <p><code>cc_jt_evict</code> takes the table's write lock, walks every bucket, and for each job briefly locks its mutex to read the state and finish time. It deletes a job only if all three hold: it has a verdict, it finished more than the TTL ago, and its reference count is 0.</p>
+      <p>Why a count of 0 can be trusted: the count only ever rises in <code>cc_jt_acquire</code>, which needs the read lock, and eviction holds the write lock. So the count can't rise during the sweep, and once a job is removed from its list, nobody can find it again.</p>
+      <div class="worked"><span class="box-label">Worked example · the <a class="tref" href="03-threads-and-locks.html#t-use-after-free">use-after-free</a> that the count prevents</span>
+        <p>A job finished 59 min 59 s ago (TTL 60 min). A client asks for it with <code>?wait=1</code>. The master thread finds it and starts waiter W with a pointer to it. W is copying the result under the job's mutex. Two seconds later a <a class="tref" href="04-network-and-event-loops.html#t-connection">connection</a> arrives, 30 s have passed since the last sweep, and the master thread runs eviction; the job is now past its TTL.</p>
+        <p>If W weren't counted (count 0): eviction frees the job, including the mutex W holds and the string W is copying. W then reads freed <a class="tref" href="00-the-problem.html#t-memory">memory</a>: a <a class="tref" href="00-the-problem.html#t-crash">crash</a>, or garbage sent to the client. With it (count 1): eviction skips the job this time, W finishes and releases, and the next sweep deletes it.</p>
       </div>
-      <div class="callout impl">
-        <span class="box-label">In the code · what "in memory" costs</span>
-        <p>Restarting the server forgets every ticket and, because queues are unlinked at start-up, every queued task too. The original design kept tickets in PostgreSQL and jobs in Redis, which survive restarts but add two services and a network round trip per status check. Durability was traded for simplicity and speed. The README lists it under Limitations.</p>
-      </div>
-      <div class="callout impl">
-        <span class="box-label">Correction to the study notes</span>
-        <p>Eviction is not "one nanosecond": it walks all 4,096 buckets and locks every job's mutex once, so it's proportional to the number of jobs. At 100,000 jobs that's milliseconds, during which lookups wait. It also isn't a background loop. It runs on the master thread when a connection arrives at least 30 s after the last pass.</p>
-      </div>
+      <div class="callout impl"><span class="box-label">What "in memory" costs</span><p>Restarting the <a class="tref" href="00-the-problem.html#t-server">server</a> forgets every ticket, and, because the queues are removed at start-up, every queued task too. The original design kept tickets in a database that survives restarts, at the cost of two extra services and a network round trip per status check. Here durability was traded for simplicity and speed. Eviction also isn't free: at 100,000 jobs it takes milliseconds, during which lookups wait.</p></div>
     </section>
 
     <section id="s6">
-      <h2>6. Alternatives, and when you'd pick them</h2>
-      <div class="tbl-wrap"><table>
-        <thead><tr><th>Alternative</th><th>Gains</th><th>Costs</th><th>Pick it when</th></tr></thead>
-        <tbody>
-          <tr><td>Job state in Redis</td><td>survives restarts; several server machines behind a load balancer can share it</td><td>a network round trip per update; another service to run</td><td>you need more than one machine, or durability</td></tr>
-          <tr><td>RabbitMQ / Kafka instead of POSIX queues</td><td>workers on other machines; persistence; retries</td><td>much more machinery; backpressure has to be configured, not free</td><td>execution moves to a fleet of worker machines</td></tr>
-          <tr><td>Lock-free hash map (compare-and-swap)</td><td>no lock waits at all</td><td>very hard to get right, especially freeing memory safely (hazard pointers, epochs)</td><td>a profiler shows the rwlock is the bottleneck. At this scale it isn't</td></tr>
-          <tr><td>Mutex + condvar queue in the process</td><td>no syscalls per message</td><td>depth no longer visible from outside; must write the bounded buffer yourself</td><td>the queue itself becomes measurable overhead</td></tr>
-        </tbody>
-      </table></div>
+      <h2>6. Evidence</h2>
+      <div class="callout result"><span class="box-label">Result · <code>tests/unit/test_jobtable.c</code> passes</span><p>300 jobs, one waiter thread per job, 4 threads publishing verdicts after random 0–300 µs delays, and 4 threads reading job states at random throughout. Every waiter received its own job's result (a <a class="tref" href="03-threads-and-locks.html#t-lost-wake-up">lost wake-up</a> would have hit the 20 s timeout), and once every thread had subtracted its count, eviction deleted all 300. A separate check confirms that a 50 ms timed wait returns after at least 45 ms instead of spinning.</p></div>
+      <p>What this supports: the locking delivered every verdict under a randomised schedule on this machine. What it doesn't: a passing test is not a proof. ThreadSanitizer, a compiler option (<code>-fsanitize=thread</code>) that reports <a class="tref" href="03-threads-and-locks.html#t-race-condition">race conditions</a> as they happen, would give stronger evidence and hasn't been run.</p>
     </section>
 
-    <section id="s7">
-      <h2>7. Evidence</h2>
-      <div class="callout result">
-        <span class="box-label">Result · tests/unit/test_jobtable.c</span>
-        <p>Passed: 300 jobs, one waiter thread per job, 4 publisher threads publishing with random 0–300 µs delays, and 4 reader threads snapshotting at random throughout. Every waiter received its own ticket's result (a lost wake-up would have hit the 20 s wait timeout), and after all references were released eviction freed all 300. A separate check confirms a 50 ms timed wait returns after at least 45 ms rather than spinning.</p>
-      </div>
-      <p><strong>What this supports:</strong> the locking protocol delivered every verdict under a racy schedule on this machine. <strong>What it doesn't:</strong> a passing concurrency test isn't a proof. ThreadSanitizer (<code>-fsanitize=thread</code>) would give stronger evidence, and hasn't been run.</p>
-    </section>
-
-    <section id="check">
+    <section>
       <h2>Check yourself</h2>
-      <details class="q"><summary>Why do AI threads use a blocking send while the master uses a try-send?</summary><p>Blocking AI threads is the backpressure: they stop fetching new work when execution is full. The master must never block, or no client could connect, so it rejects with 503 instead.</p></details>
-      <details class="q"><summary>What exactly does the rwlock protect, and what does each job's mutex protect?</summary><p>The rwlock protects the map's structure: buckets, chains, count. A job's mutex protects that job's state, progress, result, and pairs with its condition variable.</p></details>
-      <details class="q"><summary>Why does cc_jt_acquire increment refs before releasing the read lock?</summary><p>Eviction needs the write lock. As long as the read lock is held, eviction can't run, so the job can't be freed between finding it and counting the new reference.</p></details>
-      <details class="q"><summary>Why don't progress updates broadcast?</summary><p>Waiters only wait for the terminal state. Waking them on every progress update would wake every waiter many times for nothing.</p></details>
-      <details class="q"><summary>Why can a queued job safely have refs == 0?</summary><p>Eviction only frees terminal jobs. A queued job isn't terminal, so it can't be freed before a worker acquires it.</p></details>
-      <details class="q"><summary>What's the size of cc_task_t and where do the padding bytes go?</summary><p>80 bytes. 3 padding bytes after the 37-byte ticket, so the uint32 fields start at offset 40.</p></details>
+      <details class="q"><summary>Why do AI threads use a blocking send while the master thread sends or fails at once?</summary><p>Blocking AI threads is the backpressure: they stop taking new work when execution is full. The master thread must never block, or no client could connect, so it answers 503.</p></details>
+      <details class="q"><summary>What does the rwlock protect, and what does each job's mutex protect?</summary><p>The rwlock protects the table's structure: buckets, lists, count. A job's mutex protects that job's state, progress and result, and is the mutex its condition variable uses.</p></details>
+      <details class="q"><summary>Why does <code>cc_jt_acquire</code> add to the count before releasing the read lock?</summary><p>Eviction needs the write lock, so while the read lock is held the job can't be deleted between being found and being counted.</p></details>
+      <details class="q"><summary>Why can a queued job safely have a count of 0?</summary><p>Eviction only deletes jobs with a verdict.</p></details>
+      <details class="q"><summary>How big is <code>cc_task_t</code>, and where is the padding?</summary><p>80 bytes. 3 bytes of padding after the 37-byte ticket, so the 4-byte fields start at 40.</p></details>
     </section>
-
-    <div class="recap"><span class="box-label">Carried forward</span>two queues; master try-sends (503), AI threads block-send (backpressure); cascade and capacity 162 / 66 on 4 CPUs · cc_task_t 80 bytes with 3 padding bytes · FNV-1a, power-of-two mask, 4,096 buckets, no resize · rwlock for structure, per-job mutex + condvar for contents · operation table; verdicts final; no broadcast on progress · copy under lock, send after · refcount trace; eviction = write lock + terminal + TTL + refs 0, on the master thread · alternatives · test_jobtable evidence and its limits.</div>
   </main>
   <div class="pager">
-    <a href="06-part-1-network-ingestion.html"><span class="lbl">Back</span>← Part 1 · Network and ingestion</a>
-    <a class="next" href="08-part-3-worker-pools.html"><span class="lbl">Next</span>Part 3 · Worker pools →</a>
+    <a href="06-part-1-network-ingestion.html"><span class="lbl">Back</span>← 6 · Network and ingestion</a>
+    <a class="next" href="08-part-3-worker-pools.html"><span class="lbl">Next</span>8 · Two worker pools →</a>
   </div>
 </div>
 </body>

@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Part 1: Network and Ingestion · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>6 · Network and ingestion · Code Evaluation Server</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <link rel="stylesheet" href="style.css">
@@ -12,77 +12,38 @@
 <script defer src="render.js"></script>
 </head>
 <body>
-<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="offline-note">Formulas are drawn by KaTeX, which loads from the internet. Without a connection they show as raw text.</div>
 <div class="page">
   <header class="masthead">
-    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Part 1 · Network and ingestion</span></div>
-    <span class="stage-tag">Level 2 · Part 1 of 5</span>
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">6 · Network and ingestion</span></div>
+    <span class="stage-tag">Page 6 of 12 · Layer 1 of 5</span>
     <h1 class="title">Network and ingestion</h1>
-    <p class="dek">Everything between a browser pressing Submit and a job sitting in a queue: start-up, the master thread's accept loop, reading a request safely, validation, the ticket, the files on disk, the non-blocking queue send, and the waiter thread that holds the connection until the verdict exists.</p>
+    <p class="dek">Steps 2 to 7 of page 5 in the real code: start-up, the master thread's loop, reading a request safely, checking it, making the ticket, writing the files, queueing the task, and the waiter.</p>
+    <p class="defines"><span class="box-label">Defines</span><a href="#t-libcurl">libcurl</a>, <a href="#t-eviction">Eviction</a>, <a href="#t-route">Route</a>, <a href="#t-fail-fast">Fail fast</a>, <a href="#t-uuid">UUID</a>, <a href="#t-idor">IDOR</a></p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>close-on-exec from <a href="01-processes-and-files.html#s8">page 1, section 8</a> · POSIX queues, signals and EINTR from <a href="02-ipc-and-signals.html#s4">page 2, sections 4–6</a> · threads, stacks and condition variables from <a href="03-threads-and-locks.html#s1">page 3, sections 1 and 6</a> · sockets, byte streams, timeouts and HTTP from <a href="04-network-and-event-loops.html#s3">page 4, sections 3–6</a>.</div>
-
-    <section id="s0">
-      <div class="spec-quote">
-        <span class="box-label">Architecture brief · Network &amp; Ingestion Layer</span>
-        <blockquote>"A master TCP thread handles incoming HTTP submissions and assigns 122-bit random UUIDv4 tickets. Dedicated client waiter threads hold the socket open and sleep on condition variables until a final verdict is broadcast."</blockquote>
-      </div>
-      <div class="figure">
-        <svg viewBox="0 0 640 230" width="640" height="230" role="img" aria-label="Request lifecycle from client through master thread to queue and waiter">
-          <g font-family="IBM Plex Mono, monospace">
-          <rect x="10" y="20" width="100" height="44" rx="6" fill="var(--paper)" stroke="var(--ink-soft)"/>
-          <text x="60" y="47" font-size="12" fill="var(--ink)" text-anchor="middle">client</text>
-          <rect x="160" y="20" width="130" height="44" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/>
-          <text x="225" y="40" font-size="12" fill="var(--accent)" text-anchor="middle">master thread</text>
-          <text x="225" y="55" font-size="10" fill="var(--ink-soft)" text-anchor="middle">accept, read, validate</text>
-          <rect x="340" y="20" width="130" height="44" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/>
-          <text x="405" y="40" font-size="12" fill="var(--accent)" text-anchor="middle">job table</text>
-          <text x="405" y="55" font-size="10" fill="var(--ink-soft)" text-anchor="middle">insert QUEUED</text>
-          <rect x="510" y="20" width="120" height="44" rx="6" fill="var(--spec-soft)" stroke="var(--spec)"/>
-          <text x="570" y="40" font-size="12" fill="var(--spec)" text-anchor="middle">POSIX mq</text>
-          <text x="570" y="55" font-size="10" fill="var(--ink-soft)" text-anchor="middle">AI or exec</text>
-          <line x1="110" y1="42" x2="160" y2="42" stroke="var(--ink-soft)" stroke-width="1.5"/>
-          <line x1="290" y1="42" x2="340" y2="42" stroke="var(--ink-soft)" stroke-width="1.5"/>
-          <line x1="470" y1="42" x2="510" y2="42" stroke="var(--ink-soft)" stroke-width="1.5"/>
-          <rect x="160" y="140" width="130" height="44" rx="6" fill="var(--good-soft)" stroke="var(--good)"/>
-          <text x="225" y="160" font-size="12" fill="var(--good)" text-anchor="middle">waiter thread</text>
-          <text x="225" y="175" font-size="10" fill="var(--ink-soft)" text-anchor="middle">cond_wait on ticket</text>
-          <line x1="225" y1="64" x2="225" y2="140" stroke="var(--ink-soft)" stroke-width="1.5" stroke-dasharray="4 3"/>
-          <text x="233" y="105" font-size="10" fill="var(--ink-soft)">hands off socket</text>
-          <rect x="340" y="140" width="190" height="44" rx="6" fill="var(--warn-soft)" stroke="var(--warn)"/>
-          <text x="435" y="160" font-size="12" fill="var(--warn)" text-anchor="middle">verdict publisher</text>
-          <text x="435" y="175" font-size="10" fill="var(--ink-soft)" text-anchor="middle">cond_broadcast (Part 5)</text>
-          <line x1="340" y1="162" x2="290" y2="162" stroke="var(--warn)" stroke-width="1.5"/>
-          <line x1="160" y1="162" x2="60" y2="162" stroke="var(--good)" stroke-width="1.5"/>
-          <line x1="60" y1="162" x2="60" y2="64" stroke="var(--good)" stroke-width="1.5"/>
-          <text x="68" y="120" font-size="10" fill="var(--good)">verdict JSON</text>
-          </g>
-        </svg>
-        <figcaption>The master thread never waits for a verdict; a separate waiter thread does.</figcaption>
-      </div>
-    </section>
-
     <section id="s1">
-      <h2>1. Start-up: what main() prepares before the first connection</h2>
+      <h2>1. Start-up: what main() prepares</h2>
+      <p class="def"><dfn id="t-libcurl">libcurl</dfn> A widely used C library for making <a class="tref" href="04-network-and-event-loops.html#t-http">HTTP</a> and HTTPS requests. The AI <a class="tref" href="03-threads-and-locks.html#t-thread-pool">pool</a> uses it to reach the <a class="tref" href="00-the-problem.html#t-llm">LLM</a> (page 8).</p>
       <p><code>main</code> in <code>src/server.c</code> does this, in order:</p>
       <ol>
-        <li><code>signal(SIGPIPE, SIG_IGN)</code>: a client that disconnects mid-reply can never kill the server.</li>
-        <li>Read configuration from environment variables: port, pool sizes, pipe size, limits (the README lists them all). The execution pool defaults to <code>ncpu / 2</code>.</li>
-        <li><code>locate_fs_lib</code>: find <code>lib/libccfs.so</code> next to the binary (via <code>/proc/self/exe</code>) or at <code>CC_FS_LIB</code>. The server refuses to start without it.</li>
-        <li>Load <code>public/index.html</code> into memory once, so serving <code>/</code> is just a <code>send</code>.</li>
-        <li>Create the work directory and the job table: <code>cc_jt_init(&amp;S.jobs, 4096, CC_MAX_JOBS)</code>.</li>
-        <li><code>mq_unlink</code> both queues (stale queues would replay old tickets), then create them with <code>cc_mq_open</code>.</li>
-        <li><code>curl_global_init</code> once, before any thread exists, as libcurl requires.</li>
-        <li>Block SIGINT and SIGTERM with <code>pthread_sigmask</code>, then start the signal thread, the 32 AI threads and the execution threads. They all inherit the mask, so only the signal thread ever receives those signals.</li>
-        <li>Open the listening socket (page 4, section 3) and log a start-up banner.</li>
+        <li><code>signal(SIGPIPE, SIG_IGN)</code>: ignore SIGPIPE, so a <a class="tref" href="00-the-problem.html#t-client">client</a> that disconnects while the <a class="tref" href="00-the-problem.html#t-server">server</a> is replying can't end the server.</li>
+        <li>Read settings from <a class="tref" href="01-processes-and-files.html#t-environment-variable">environment variables</a> (<a class="tref" href="04-network-and-event-loops.html#t-port">port</a>, pool sizes, <a class="tref" href="02-ipc-and-signals.html#t-pipe">pipe</a> size, limits; the README lists them). The <a class="tref" href="05-the-whole-system.html#t-execution-pool">execution pool</a> defaults to <a class="tref" href="01-processes-and-files.html#t-core">cores</a> ÷ 2.</li>
+        <li>Find <code>lib/libccfs.so</code>, the fork-server library, next to the <a class="tref" href="00-the-problem.html#t-binary">binary</a>. The server refuses to start without it.</li>
+        <li>Read <code>public/index.html</code> into <a class="tref" href="00-the-problem.html#t-memory">memory</a> once, so answering <code>GET /</code> is one <code>send</code>.</li>
+        <li>Create the work <a class="tref" href="00-the-problem.html#t-directory">directory</a> <code>/tmp/ccserver</code> and an empty <a class="tref" href="05-the-whole-system.html#t-job-table">job table</a>.</li>
+        <li><code>mq_unlink</code> both <a class="tref" href="02-ipc-and-signals.html#t-message-queue">message queues</a>, then create them fresh.</li>
+        <li>Set up libcurl once, before any other <a class="tref" href="03-threads-and-locks.html#t-thread">thread</a> exists, as libcurl requires.</li>
+        <li>Hold back SIGINT and SIGTERM in the <a class="tref" href="03-threads-and-locks.html#t-signal-mask">signal mask</a>, then start the <a class="tref" href="02-ipc-and-signals.html#t-signal">signal</a> thread, the 32 <a class="tref" href="05-the-whole-system.html#t-ai-pool">AI threads</a> and the execution threads. They all inherit the mask (page 3).</li>
+        <li>Open the <a class="tref" href="04-network-and-event-loops.html#t-listening-socket">listening socket</a> on port 8080 (page 4) and print a start-up line.</li>
       </ol>
-      <p>All shared state lives in one global struct <code>S</code> of type <code>cc_server_t</code> (<code>include/server.h</code>): the job table, both queue descriptors, the settings, and two atomic counters (<code>waiters</code>, <code>tests_executed</code>). Every pool thread gets <code>&amp;S</code> as its argument.</p>
+      <p>All shared state lives in one global C struct, <code>S</code> of type <code>cc_server_t</code> (<code>include/server.h</code>): the job table, both queues, the settings, and two counters changed with <a class="tref" href="03-threads-and-locks.html#t-atomic-operation">atomic operations</a> (<code>waiters</code>, <code>tests_executed</code>). Every pool thread receives a pointer to <code>S</code>.</p>
     </section>
 
     <section id="s2">
-      <h2>2. The accept loop, line by line</h2>
+      <h2>2. The master thread's loop, line by line</h2>
+      <p class="def"><dfn id="t-eviction" data-also="evict|evicts|evicted">Eviction</dfn> Deleting finished <a class="tref" href="05-the-whole-system.html#t-job">jobs</a> from the job table after they have been kept for a set time (1 hour by default), so memory doesn't grow forever. Page 7 shows how it avoids deleting a job still in use.</p>
       <pre class="code"><code>uint64_t last_evict = cc_now_us();
 for (;;) {
     int fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);          /* a */
@@ -97,133 +58,118 @@ for (;;) {
     cc_http_req_t req;                                        /* e */
     int handed_off = 0;                                       /* f */
     int st = cc_http_read(fd, &amp;req, MAX_BODY);                /* g */
-    ... route (section 4) ...
+    ... choose what to do from method and path (section 4) ...
     cc_http_free(&amp;req);                                       /* h */
     if (!handed_off) close(fd);                               /* i */
 }</code></pre>
       <ol type="a">
-        <li><strong>Accept</strong> the next finished connection, with close-on-exec set atomically so this socket can never leak into <code>g++</code> or a test program.</li>
-        <li>A failed accept (interrupted, or out of fds) is skipped. The loop never exits.</li>
-        <li><strong>Timeouts:</strong> each <code>recv</code> on this connection gives up after 5 s of silence, each <code>send</code> after 10 s. Remember from page 4, section 5 that this is per call, not per request.</li>
-        <li><strong>Eviction</strong> runs <em>on this thread</em>, at most every 30 s, and only when a connection arrives. It isn't a background timer: an idle server never evicts. Part 2 explains what it frees.</li>
-        <li>The request struct lives on the master's stack. It's small (method, path, a body pointer). The body itself is <code>malloc</code>ed later because it can be 2 MiB.</li>
-        <li><strong>The ownership flag</strong>. Section 4 explains it.</li>
-        <li><strong>Read</strong> one request (section 3).</li>
-        <li>Free the body, whatever happened. Missing this would leak up to 2 MiB per request.</li>
-        <li><strong>Close</strong> the connection, unless a waiter thread now owns it.</li>
+        <li><a class="tref" href="02-ipc-and-signals.html#t-block">Block</a> until a <a class="tref" href="04-network-and-event-loops.html#t-connection">connection</a> arrives; get its <a class="tref" href="04-network-and-event-loops.html#t-socket">socket</a> with <a class="tref" href="01-processes-and-files.html#t-close-on-exec">close-on-exec</a> already set.</li>
+        <li>If <code>accept4</code> failed (woken by <a class="tref" href="02-ipc-and-signals.html#t-eintr">EINTR</a>, or out of <a class="tref" href="01-processes-and-files.html#t-fd">fds</a>), skip. The loop never ends.</li>
+        <li>Give this socket a 5 s <a class="tref" href="04-network-and-event-loops.html#t-receive-timeout">receive timeout</a> and a 10 s send timeout. Each applies per call, not per request (page 4).</li>
+        <li>Eviction runs here, on the <a class="tref" href="05-the-whole-system.html#t-master-thread">master thread</a>, at most once every 30 s, and only when a connection arrives. An idle server never evicts.</li>
+        <li>The request's method, path and body pointer live on the master thread's <a class="tref" href="03-threads-and-locks.html#t-stack">stack</a>. The body itself is <a class="tref" href="01-processes-and-files.html#t-allocate">allocated</a> later, because it can be 2 <a class="tref" href="00-the-problem.html#t-kib">MiB</a>.</li>
+        <li>Who will close the socket (section 4).</li>
+        <li>Read one request (section 3).</li>
+        <li>Free the body, whatever happened.</li>
+        <li>Close the connection, unless a <a class="tref" href="05-the-whole-system.html#t-waiter">waiter</a> now owns it.</li>
       </ol>
     </section>
 
     <section id="s3">
       <h2>3. Reading one request without trusting the client</h2>
-      <p><code>cc_http_read</code> in <code>src/http.c</code> turns a raw byte stream into method, path and body. Every step assumes the client might be hostile:</p>
+      <p><code>cc_http_read</code> in <code>src/http.c</code> turns <a class="tref" href="00-the-problem.html#t-byte">bytes</a> from the socket into method, path and body. Each step assumes the client may be hostile:</p>
       <pre class="code"><code>char head[HEADER_MAX + 1];                         /* 16 KiB, on the stack */
 while (!end) {
     if (len == HEADER_MAX) return 431;             /* headers too big: stop */
     int r = recv_some(fd, head + len, HEADER_MAX - len);
-    if (r == -2) return 408;                       /* 5 s of silence        */
-    if (r &lt;= 0)  return 400;                       /* closed or error       */
+    if (r == -2) return 408;                       /* 5 s with no data      */
+    if (r &lt;= 0)  return 400;                       /* closed, or an error   */
     len += r; head[len] = '\0';
-    end = strstr(head, "\r\n\r\n");                /* end of headers?       */
+    end = strstr(head, "\r\n\r\n");                /* end of the headers?   */
 }</code></pre>
-      <ol>
-        <li><strong>The header trap.</strong> A client could send headers forever and never the blank line. Headers are read into a fixed 16 KiB buffer; at 16 KiB without <code>\r\n\r\n</code> the answer is <code>431</code>.</li>
-        <li><strong>Timeouts and interruptions.</strong> <code>recv_some</code> retries on <code>EINTR</code> and maps <code>EAGAIN</code> (the <code>SO_RCVTIMEO</code> expiry) to <code>408</code>.</li>
-        <li><strong>The request line.</strong> <code>sscanf(head, "%7s %511s %15s", method, path, version)</code>. The widths match the buffers, so a long path can't overflow them. Fewer than 3 fields: <code>400</code>.</li>
-        <li><strong>The payload trap.</strong> It finds <code>Content-Length</code> (case-insensitive) and checks it against <code>max_body</code> (2 MiB) <em>before</em> allocating anything. A client claiming 5 GB gets <code>413</code>, not a 5 GB <code>malloc</code>.</li>
-        <li><strong>Exact allocation.</strong> <code>malloc(content_length + 1)</code>, copy whatever body bytes arrived with the headers, then loop <code>recv</code> until exactly <code>content_length</code> bytes are in. The last byte is set to <code>'\0'</code> so the JSON parser can treat it as a string.</li>
-      </ol>
-      <p>Only a request that passes all of this reaches the router. Bad data never reaches the worker pools.</p>
+      <ul>
+        <li><strong>Headers are capped.</strong> A client could send headers forever without the blank line. They are read into a fixed 16 KiB <a class="tref" href="01-processes-and-files.html#t-buffer">buffer</a>; if it fills first, the answer is 431.</li>
+        <li><strong>Silence ends it.</strong> <code>recv_some</code> retries on EINTR and turns the receive timeout's <code>EAGAIN</code> into 408.</li>
+        <li><strong>The first line can't overflow.</strong> <code>sscanf(head, "%7s %511s %15s", ...)</code> reads method, path and version with widths matching their arrays. Fewer than three parts: 400.</li>
+        <li><strong>The size is checked before allocating.</strong> <a class="tref" href="04-network-and-event-loops.html#t-content-length">Content-Length</a> is compared with the 2 MiB maximum first. A client claiming 5 GB gets 413, not a 5 GB <code>malloc</code>.</li>
+        <li><strong>Exact allocation.</strong> <code>malloc(content_length + 1)</code>, copy the body bytes that arrived with the headers, then loop <code>recv</code> until exactly Content-Length bytes are in. The extra byte is set to <code>'\0'</code> so the <a class="tref" href="04-network-and-event-loops.html#t-json">JSON</a> reader can treat the body as a C string.</li>
+      </ul>
     </section>
 
     <section id="s4">
-      <h2>4. Routing, and who closes the socket</h2>
-      <pre class="code"><code>if (st != 0)                                   reply_error(fd, st, NULL, "Malformed or incomplete HTTP request.");
-else if (POST &amp;&amp; path == "/api/submit")        handle_submit(fd, &amp;req, &amp;handed_off);
-else if (GET  &amp;&amp; path starts "/api/tickets/")   handle_ticket(fd, req.path + 13, &amp;handed_off);
-else if (GET  &amp;&amp; path == "/healthz")            handle_health(fd);
-else if (GET  &amp;&amp; path == "/" or "/index.html")  send index_html (or 404)
-else                                           reply_error(fd, 404, NULL, "No such route.");</code></pre>
-      <p>The ticket route uses <code>strncmp(req.path, "/api/tickets/", 13)</code>: "starts with these 13 characters", because the ticket follows (<code>/api/tickets/f47ac10b-…</code>). <code>req.path + 13</code> then points at the ticket itself.</p>
+      <h2>4. Routes, and who closes the socket</h2>
+      <p class="def"><dfn id="t-route" data-also="routes|routing">Route</dfn> One method-and-path combination the server answers, and the function that answers it.</p>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>Request</th><th>Handler</th><th>What it returns</th></tr></thead>
+        <thead><tr><th>Request</th><th>Function</th><th>Answer</th></tr></thead>
         <tbody>
-          <tr><td><code>POST /api/submit</code></td><td><code>handle_submit</code></td><td>the verdict (held connection) or <code>202 {"ticket"}</code></td></tr>
-          <tr><td><code>GET /api/tickets/&lt;id&gt;</code></td><td><code>handle_ticket</code></td><td>current state and progress, or the full result; with <code>?wait=1</code> a held connection</td></tr>
-          <tr><td><code>GET /healthz</code></td><td><code>handle_health</code></td><td>jobs in memory, waiters, queue depths, thread counts, tests executed</td></tr>
-          <tr><td><code>GET /</code></td><td>inline</td><td>the web page</td></tr>
+          <tr><td><code>POST /api/submit</code></td><td><code>handle_submit</code></td><td>the <a class="tref" href="00-the-problem.html#t-verdict">verdict</a> (the connection is held open), or 202 with the <a class="tref" href="05-the-whole-system.html#t-ticket">ticket</a></td></tr>
+          <tr><td><code>GET /api/tickets/&lt;ticket&gt;</code></td><td><code>handle_ticket</code></td><td>the job's state and progress, or the full result; with <code>?wait=1</code>, the connection is held until the verdict</td></tr>
+          <tr><td><code>GET /healthz</code></td><td><code>handle_health</code></td><td>jobs in memory, waiters, <a class="tref" href="02-ipc-and-signals.html#t-message">messages</a> in each queue, thread counts, <a class="tref" href="00-the-problem.html#t-test">tests</a> run so far</td></tr>
+          <tr><td><code>GET /</code></td><td>(inline)</td><td>the web page</td></tr>
+          <tr><td>anything else</td><td></td><td>404</td></tr>
         </tbody>
       </table></div>
-      <p><strong>Socket ownership.</strong> An fd must be closed exactly once. Never closing it leaks the fd; closing it twice can close some <em>other</em> connection that has since reused the number. The flag <code>handed_off</code> is a contract. It starts at 0, meaning the master owns the fd and closes it after routing. A handler sets it to 1 only after a waiter thread has successfully taken the fd, and from then on only that waiter may close it.</p>
+      <p>The ticket route matches with <code>strncmp(req.path, "/api/tickets/", 13)</code>, "starts with these 13 characters", because the ticket follows them. <code>req.path + 13</code> then points at the ticket.</p>
+      <p><strong>Ownership of the socket.</strong> An fd must be closed exactly once. Never closing it leaks it. Closing it twice can close some other client's connection that has since been given the same number. <code>handed_off</code> records who owns it. It starts at 0: the master thread owns the fd and closes it after the route function returns. A route function sets it to 1 only after a waiter thread has successfully taken the fd; from then on only that waiter closes it.</p>
     </section>
 
     <section id="s5">
-      <h2>5. Validating a submission</h2>
-      <p><code>handle_submit</code> parses the body with cJSON and rejects it with <code>400</code> unless every rule holds:</p>
+      <h2>5. Checking a submission</h2>
+      <p><code>handle_submit</code> reads the body with cJSON and answers 400 unless every rule holds:</p>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>Field</th><th>Rule</th><th>Default</th><th>Why the bound exists</th></tr></thead>
+        <thead><tr><th>Field</th><th>Rule</th><th>Default</th><th>Why</th></tr></thead>
         <tbody>
-          <tr><td><code>candidate_code</code> (alias <code>user_code</code>)</td><td>required, non-empty</td><td>—</td><td>nothing to test otherwise</td></tr>
-          <tr><td><code>oracle_code</code> + <code>generator_code</code></td><td>both or neither</td><td>neither: the LLM writes them</td><td>an oracle without a generator can't run</td></tr>
-          <tr><td><code>problem_statement</code></td><td>required when the LLM must write them</td><td>—</td><td>the LLM needs something to read</td></tr>
-          <tr><td><code>tests</code></td><td>1–100,000</td><td>10,000</td><td>bounds how long one job can hold an execution thread</td></tr>
-          <tr><td><code>time_limit_ms</code></td><td>50–10,000 (CPU time per test)</td><td>1,000</td><td>one test can hold a thread for at most about 2 × 10 s</td></tr>
-          <tr><td><code>memory_limit_mb</code></td><td>16–4,096</td><td>256</td><td>C++ runtimes need a few MiB to start; a huge limit on a small machine invites the kernel's OOM killer</td></tr>
-          <tr><td><code>float_tolerance</code></td><td>0–1</td><td>0 (exact tokens)</td><td>tolerance above 1 is meaningless</td></tr>
-          <tr><td><code>seed</code></td><td>string or number</td><td>64 random bits</td><td>reproducibility</td></tr>
-          <tr><td><code>wait</code>, <code>wait_timeout_ms</code></td><td>boolean; 1–3,600,000</td><td><code>true</code>; 600,000 (10 min)</td><td>a held connection must end eventually</td></tr>
+          <tr><td><code>candidate_code</code> (older name <code>user_code</code>)</td><td>required, not empty</td><td>—</td><td>nothing to test otherwise</td></tr>
+          <tr><td><code>oracle_code</code> + <code>generator_code</code> (older <code>brute_code</code>, <code>gen_code</code>)</td><td>both or neither</td><td>neither: the LLM writes them</td><td>one without the other can't run</td></tr>
+          <tr><td><code>problem_statement</code></td><td>required when the LLM must write the <a class="tref" href="00-the-problem.html#t-reference">reference</a></td><td>—</td><td>the LLM needs something to read</td></tr>
+          <tr><td><code>tests</code></td><td>1–100,000</td><td>10,000</td><td>caps how long one job can hold an execution thread</td></tr>
+          <tr><td><code>time_limit_ms</code></td><td>50–10,000 (<a class="tref" href="02-ipc-and-signals.html#t-cpu-time">CPU time</a> per test)</td><td>1,000</td><td>one test can take at most about 2 × 10 s</td></tr>
+          <tr><td><code>memory_limit_mb</code></td><td>16–4,096</td><td>256</td><td>C++ <a class="tref" href="00-the-problem.html#t-program">programs</a> need a few MiB to start; a huge limit on a small machine invites the <a class="tref" href="02-ipc-and-signals.html#t-oom-killer">OOM killer</a></td></tr>
+          <tr><td><code>float_tolerance</code></td><td>0–1</td><td>0 (exact)</td><td>above 1 is meaningless</td></tr>
+          <tr><td><code>seed</code></td><td>number or string</td><td>64 random <a class="tref" href="00-the-problem.html#t-bit">bits</a></td><td>so a run can be repeated</td></tr>
+          <tr><td><code>wait</code>, <code>wait_timeout_ms</code></td><td>true/false; 1–3,600,000</td><td>true; 600,000 (10 min)</td><td>a held connection must end eventually</td></tr>
         </tbody>
       </table></div>
-      <p>This is <strong>fail fast</strong>: reject bad input at the edge, where it costs nothing. A rejected submission gets no ticket, no files and no queue message, and the deep layers (rlimits, timers, the test loop) can assume sane values.</p>
+      <p class="def"><dfn id="t-fail-fast">Fail fast</dfn> Rejecting bad <a class="tref" href="00-the-problem.html#t-input">input</a> at the first point it can be detected, before any work is spent on it. A rejected <a class="tref" href="05-the-whole-system.html#t-submission">submission</a> gets no ticket, no <a class="tref" href="00-the-problem.html#t-file">files</a> and no <a class="tref" href="05-the-whole-system.html#t-task">task</a>, and every later stage can rely on the limits being sane.</p>
     </section>
 
     <section id="s6">
       <h2>6. The ticket: a random UUID</h2>
-      <p>A <em class="term">UUID version 4</em> is 128 bits written as 36 characters, <code>xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx</code>. Six bits are fixed: the version nibble <code>4</code> and two variant bits. That leaves <strong>122 random bits</strong>.</p>
+      <p class="def"><dfn id="t-uuid" data-also="UUIDv4|UUIDs">UUID</dfn> Universally unique identifier: 128 bits written as 36 characters, 32 hexadecimal digits in groups of 8-4-4-4-12 separated by dashes. In a <em>version 4</em> UUID, 6 bits are fixed (the digit 4 marks the version) and the other 122 bits are random.</p>
       <pre class="code"><code>unsigned char b[16];
-getrandom(b, sizeof b, 0);                 /* 16 bytes from the kernel               */
-b[6] = (b[6] &amp; 0x0F) | 0x40;               /* keep low 4 bits, set version = 4        */
-b[8] = (b[8] &amp; 0x3F) | 0x80;               /* keep low 6 bits, set variant = 10xxxxxx */
+getrandom(b, sizeof b, 0);                 /* 16 random bytes from the kernel           */
+b[6] = (b[6] &amp; 0x0F) | 0x40;               /* keep the low 4 bits; set the version to 4 */
+b[8] = (b[8] &amp; 0x3F) | 0x80;               /* keep the low 6 bits; set the top two to 10 */
 snprintf(out, 37, "%02x%02x%02x%02x-%02x%02x-...", b[0], b[1], ...);</code></pre>
-      <p><strong>Why random rather than 1, 2, 3?</strong></p>
+      <p>Why random, and not 1, 2, 3?</p>
+      <p class="def"><dfn id="t-idor">IDOR</dfn> Insecure direct object reference: a flaw where anyone can reach other people's data by changing a number in a request. With tickets 1, 2, 3, whoever got ticket 105 knows 104 exists and can fetch its result. A random ticket can't be guessed, so it acts like a password for its result.</p>
       <ul>
-        <li><strong>Unguessable.</strong> With sequential IDs, whoever got ticket 105 knows 104 exists and can fetch other people's results by counting (an <em>IDOR</em>, insecure direct object reference). A random ticket works like a password in the URL.</li>
-        <li><strong>Reveals nothing</strong> about how many jobs the server has run.</li>
-        <li><strong>Safe as a directory name</strong> once <code>cc_valid_ticket</code> has checked it's exactly 36 hex digits and dashes. That also stops <code>../</code> tricks in <code>GET /api/tickets/…</code>.</li>
-        <li><strong>No shared counter.</strong> Minor here: only the master thread creates tickets, and an atomic counter would cost nanoseconds anyway.</li>
+        <li>It reveals nothing about how many jobs the server has run.</li>
+        <li>It is safe as a directory name, once <code>cc_valid_ticket</code> has checked that it is exactly 36 hexadecimal digits and dashes. That also stops paths like <code>../</code> from reaching other directories.</li>
       </ul>
-      <p>The price is a tiny chance of two tickets colliding, estimated with the birthday bound:</p>
-      <div class="eq">
-        \[ P(\text{any collision among } n \text{ IDs}) \approx \frac{n^2}{2 \cdot 2^{122}} = \frac{n^2}{2^{123}} \]
+      <p>The cost is a tiny chance that two tickets are the same. The <em>birthday bound</em> estimates it:</p>
+      <div class="eq">\[ P(\text{any two of } n \text{ tickets equal}) \approx \frac{n^2}{2 \cdot 2^{122}} \]<p class="note">For <em>n</em> random values out of \(2^{122}\) possibilities.</p></div>
+      <div class="worked"><span class="box-label">Worked example · a billion tickets</span>
+        <p>\(n = 10^9\): \(n^2 = 10^{18}\) and \(2 \cdot 2^{122} \approx 1.06 \times 10^{37}\), so \(P \approx 9.4 \times 10^{-20}\). The server doesn't check for duplicates; a check would cost more than the failure it prevents.</p>
       </div>
-      <div class="worked">
-        <span class="box-label">Worked example · a billion tickets</span>
-        <p>\(n = 10^9\): \(n^2 = 10^{18}\) and \(2^{123} \approx 1.063 \times 10^{37}\), so \(P \approx 9.4 \times 10^{-20}\). The server doesn't check for duplicates. At that probability, a check would cost more than the failure it prevents.</p>
-      </div>
-      <div class="callout impl">
-        <span class="box-label">Correction to the study notes · the fallback is not secure</span>
-        <p>If <code>getrandom</code> <em>fails</em> (very old kernel, or a sandbox that forbids it), <code>cc_uuid4</code> falls back to <code>cc_mix64(time_in_µs + i)</code>. That keeps the server working, but those tickets are <em>predictable</em> from the time: the "unguessable" property is lost. With flags 0, <code>getrandom</code> only ever waits during early boot, before the kernel's random pool is initialised. It doesn't block on a running server. Also, a ticket collision wouldn't be detected; the cost of that is covered above.</p>
-      </div>
+      <div class="callout impl"><span class="box-label">Be careful · the fallback isn't random</span><p>If <code>getrandom</code> fails (a very old <a class="tref" href="01-processes-and-files.html#t-kernel">kernel</a>, or a setup that forbids it), <code>cc_uuid4</code> falls back to scrambling the current time with <a class="tref" href="00-the-problem.html#t-splitmix64">splitmix64</a>. The server keeps working, but those tickets can be predicted from the time, so they are no longer unguessable. <code>getrandom</code> with option 0 only ever blocks very early after the computer starts, before the kernel has collected enough randomness.</p></div>
     </section>
 
     <section id="s7">
-      <h2>7. Writing the code to disk</h2>
+      <h2>7. Writing the source code to disk</h2>
       <pre class="code"><code>int io = cc_ticket_path(dir, sizeof dir, task.ticket, NULL) || cc_mkdir_p(dir) ||
          write_source(task.ticket, "candidate.cpp", cand) ||
          (problem &amp;&amp; write_source(task.ticket, "problem.txt", problem)) ||
          (oracle  &amp;&amp; (write_source(task.ticket, "oracle.cpp", oracle) ||
                       write_source(task.ticket, "gen.cpp", gen)));
 if (io) { cc_discard_ticket_dir(task.ticket); reply_error(fd, 500, ...); return; }</code></pre>
-      <p><strong>Why files at all?</strong> <code>g++</code> is a separate program. It reads source files by path, not strings from the server's memory. The code must exist on disk before compiling.</p>
-      <p><strong>The <code>||</code> chain.</strong> Each helper returns 0 on success, and <code>||</code> stops at the first non-zero result. So the line means "do these in order, stop at the first failure". Any failure (disk full, permissions) deletes the half-written directory and replies <code>500</code>. <code>EINTR</code> is <em>not</em> a failure: <code>cc_write_file</code> retries it internally (page 2, section 6).</p>
-      <div class="callout impl">
-        <span class="box-label">In the code · a known trade-off: disk writes on the master thread</span>
-        <p>These are blocking writes on the thread that accepts every connection. They're a few KiB, typically well under a millisecond. Compiling takes ~460 ms and 10,000 tests ~4 s, so this isn't the bottleneck. On a slow or failing disk, though, every accept behind it waits. The alternative is to hand the writes to a background thread. That frees the master but adds a queue, keeps 2 MiB bodies in RAM longer, and means a disk-full error can no longer be returned as an immediate <code>500</code>. It would have to be reported later as a failed job. The simple version was chosen deliberately.</p>
-      </div>
+      <p>Why files? <code>g++</code> is a separate program. It reads source files from <a class="tref" href="00-the-problem.html#t-disk">disk</a> by path, not text from the server's memory.</p>
+      <p>Each helper returns 0 on success, and <code>||</code> stops at the first non-zero result. So the statement means "do these in order; stop at the first failure". Any failure (full disk, no permission) deletes the half-written directory and answers 500.</p>
+      <div class="callout impl"><span class="box-label">A known trade-off</span><p>These are blocking writes on the thread that accepts every connection. They are a few KiB and usually take well under a millisecond, next to about 460 ms of <a class="tref" href="00-the-problem.html#t-compiler">compiling</a> and 4 s of testing. On a slow or failing disk, though, every connection waits behind them. Moving them to another thread would free the master thread, but a full disk could then no longer be reported as an immediate 500. The simple version was kept on purpose.</p></div>
     </section>
 
     <section id="s8">
-      <h2>8. Register the job, choose a queue, send without blocking</h2>
+      <h2>8. Record the job, choose a queue, send without blocking</h2>
       <pre class="code"><code>cc_job_t *job = cc_jt_create(&amp;S.jobs, task.ticket, task.tests);        /* 1 */
 if (!job) { reply_error(fd, 503, NULL, "Job table is full."); return; }
 mqd_t q = (task.flags &amp; CC_TASK_HAS_REFERENCE) ? S.q_exec : S.q_ai;     /* 2 */
@@ -234,35 +180,28 @@ if (mq_timedsend(q, (const char *)&amp;task, sizeof task, 0, &amp;now) != 0) {  
     return;
 }</code></pre>
       <ol>
-        <li><strong>Register</strong> a <code>QUEUED</code> job in the table <em>before</em> any worker can hear about it, so a worker never looks up a ticket that isn't there. The job comes back with one reference held by this request (Part 2). If the table already holds <code>CC_MAX_JOBS</code> (100,000) jobs: <code>503</code>.</li>
-        <li><strong>Choose a queue.</strong> <code>CC_TASK_HAS_REFERENCE</code> is bit 0 of <code>task.flags</code>, set when oracle and generator were supplied. <code>flags &amp; 1</code> tests that bit. With a reference, go straight to execution; without one, go to the AI pool first.</li>
-        <li><strong>Send without blocking.</strong> The deadline passed to <code>mq_timedsend</code> is "now", which has already passed by the time the kernel looks. If there's room the message goes in at once. If the queue is full the call fails immediately with <code>ETIMEDOUT</code> instead of sleeping. The master thread must never sleep here, or every other client would wait behind it. On failure it rolls back: publish <code>INTERNAL_ERROR</code> for the ticket, delete the files, reply <code>503</code>.</li>
+        <li><strong>Record a <code>QUEUED</code> job before any <a class="tref" href="03-threads-and-locks.html#t-worker">worker</a> can hear of it</strong>, so a worker never looks up a ticket that isn't there. The job comes back with a <a class="tref" href="03-threads-and-locks.html#t-reference-count">reference count</a> of 1, held by this request (page 7). If the table already holds 100,000 jobs: 503.</li>
+        <li><strong>Choose the queue.</strong> <code>CC_TASK_HAS_REFERENCE</code> is bit 0 of <code>task.flags</code>, set when the <a class="tref" href="00-the-problem.html#t-oracle">oracle</a> and <a class="tref" href="00-the-problem.html#t-generator">generator</a> were supplied. Supplied: straight to the execution queue. Not supplied: the AI queue first.</li>
+        <li><strong>Send, or fail at once.</strong> The deadline given to <code>mq_timedsend</code> is "now", which has already passed by the time the kernel looks. If there is room the task goes in; if the queue is full the call fails immediately instead of blocking. The master thread must never block here, or every other client would wait behind it. On failure it undoes its work: publish <code>INTERNAL_ERROR</code> for the ticket, delete the files, answer 503.</li>
       </ol>
-      <div class="callout impl">
-        <span class="box-label">In the code · why supplied references skip the AI queue</span>
-        <p>If every job went through the AI pool, a job whose user supplied the oracle would still queue behind slow LLM calls. Routing it straight to execution means LLM latency can only delay jobs that actually need the LLM. <a href="08-part-3-worker-pools.html#s6">Part 3</a> measures this.</p>
-      </div>
-      <div class="callout impl">
-        <span class="box-label">Correction to the study notes</span>
-        <p>A full queue gets <code>503 Service Unavailable</code>, never <code>429</code>. The code has no 429 path. The deadline uses <code>CLOCK_REALTIME</code> because POSIX defines <code>mq_timedsend</code> deadlines on that clock. Since the deadline is "now", a clock jump can't make it wait.</p>
-      </div>
+      <p>The deadline uses the calendar clock because the POSIX standard defines <code>mq_timedsend</code> deadlines on it. Since the deadline is "now", a clock jump can't make the call wait.</p>
+      <p>Why supplied references skip the AI queue: if every job went through the AI pool, a job with its own oracle would still queue behind slow LLM requests. Routing it straight to execution means LLM delays only affect jobs that need the LLM. Page 8 measures this.</p>
     </section>
 
     <section id="s9">
-      <h2>9. Reply now, or hand the client to a waiter</h2>
+      <h2>9. Answer now, or hand the client to a waiter</h2>
       <p>Once the task is queued there are two ways to answer:</p>
       <div class="tbl-wrap"><table>
-        <thead><tr><th></th><th>Path A · "the receipt" (<code>"wait": false</code>)</th><th>Path B · "the waiting room" (default)</th></tr></thead>
+        <thead><tr><th></th><th>Path A: <code>"wait": false</code></th><th>Path B: the default</th></tr></thead>
         <tbody>
-          <tr><td>Reply</td><td><code>202 {"ticket": "...", "status": "QUEUED"}</code> at once</td><td>nothing yet; the connection stays open</td></tr>
-          <tr><td>Who closes the socket</td><td>the master, right away</td><td>the waiter, after the verdict</td></tr>
-          <tr><td>How the client learns the verdict</td><td><code>GET /api/tickets/&lt;id&gt;</code> (with progress), or <code>?wait=1</code></td><td>the reply to this very request</td></tr>
-          <tr><td>Server cost while waiting</td><td>none</td><td>one sleeping thread (256 KiB stack reserved)</td></tr>
-          <tr><td>Good for</td><td>progress bars, batches, very long jobs</td><td>simplest possible client: one request, one answer</td></tr>
+          <tr><td>Answer</td><td><code>202 {"ticket": "...", "status": "QUEUED"}</code> at once</td><td>nothing yet; the connection stays open</td></tr>
+          <tr><td>Who closes the socket</td><td>the master thread, right away</td><td>the waiter, after the verdict</td></tr>
+          <tr><td>How the client gets the verdict</td><td><code>GET /api/tickets/&lt;ticket&gt;</code> (shows progress), or add <code>?wait=1</code> to hold the connection</td><td>as the answer to this same request (<a class="tref" href="04-network-and-event-loops.html#t-long-polling">long polling</a>)</td></tr>
+          <tr><td>Cost to the server while waiting</td><td>none</td><td>one blocked thread with a 256 KiB stack</td></tr>
         </tbody>
       </table></div>
-      <p><code>start_waiter</code> is Path B:</p>
-      <pre class="code"><code>if (atomic_fetch_add(&amp;S.waiters, 1) &gt;= max_waiters) {   /* cap: 1,024 */
+      <p><code>start_waiter</code> is path B:</p>
+      <pre class="code"><code>if (atomic_fetch_add(&amp;S.waiters, 1) &gt;= max_waiters) {   /* at most 1,024 */
     atomic_fetch_sub(&amp;S.waiters, 1);
     return -1;
 }
@@ -270,47 +209,39 @@ waiter_arg_t *w = malloc(sizeof *w);                       /* fd, job, timeout *
 pthread_attr_setstacksize(&amp;attr, WAITER_STACK);            /* 256 KiB, not 8 MiB */
 pthread_attr_setdetachstate(&amp;attr, PTHREAD_CREATE_DETACHED);
 pthread_create(&amp;th, &amp;attr, client_waiter, w);</code></pre>
-      <p>The counter is incremented <em>first</em> and undone if over the cap. That way two threads can never both see 1,023 and both get in. The waiter thread itself:</p>
-      <pre class="code"><code>if (cc_jt_wait(w-&gt;job, w-&gt;timeout_ms, &amp;result))    /* sleeps on the job's condition variable */
-    cc_http_json(w-&gt;fd, 200, result);              /* the full verdict document             */
+      <p>The counter is increased first, as one atomic operation, and put back if it went over the cap. So two threads can never both see 1,023 and both get in. The waiter thread then runs:</p>
+      <pre class="code"><code>if (cc_jt_wait(w-&gt;job, w-&gt;timeout_ms, &amp;result))    /* blocks on the job's condition variable */
+    cc_http_json(w-&gt;fd, 200, result);              /* the full verdict, as JSON             */
 else
     cc_http_json(w-&gt;fd, 504, "...WAIT_TIMEOUT...");
 free(result); close(w-&gt;fd); cc_jt_release(w-&gt;job);
-atomic_fetch_sub(&amp;S.waiters, 1); free(w);          /* detached: it must clean up itself     */</code></pre>
-      <p>While it waits the thread uses no CPU (page 3, section 9). It wakes when the verdict publisher broadcasts on that ticket's condition variable, or when the deadline passes. The waiter holds a reference to its job, so eviction can't free the job underneath it.</p>
-      <div class="worked">
-        <span class="box-label">Worked example · the memory bill for waiting clients</span>
-        <p>At the cap of 1,024 waiters, stacks reserve \(1{,}024 \times 256\ \text{KiB} = 256\ \text{MiB}\) of <em>virtual</em> address space. Physical memory is far lower, because a sleeping thread touches only a few stack pages. With 500 real waiters the measured server had 536 threads and 15.6 MB resident (<a href="11-results-and-takeaways.html#s4">results</a>).</p>
+atomic_fetch_sub(&amp;S.waiters, 1); free(w);          /* detached: it cleans up after itself   */</code></pre>
+      <p>It uses no <a class="tref" href="01-processes-and-files.html#t-cpu">CPU</a> while blocked. It wakes when the <a class="tref" href="05-the-whole-system.html#t-verdict-publisher">verdict publisher</a> broadcasts on that job's <a class="tref" href="03-threads-and-locks.html#t-condition-variable">condition variable</a>, or when the deadline (600 s by default) passes. It is counted in its job's reference count, so eviction can't delete the job under it.</p>
+      <div class="worked"><span class="box-label">Worked example · the memory cost of waiting clients</span>
+        <p>At the cap of 1,024 waiters the stacks reserve \(1{,}024 \times 256\ \text{KiB} = 256\ \text{MiB}\) of <a class="tref" href="01-processes-and-files.html#t-virtual-address">address space</a>. Real memory is far less, because a blocked thread touches only a few pages of its stack. With 500 real waiters, the measured server had 536 threads and used 15.6 MB of RAM.</p>
       </div>
-      <div class="callout impl">
-        <span class="box-label">Correction to the study notes · three details</span>
+      <div class="callout impl"><span class="box-label">Details worth getting right</span>
         <ul>
-          <li>When the waiting room is full the client gets <strong><code>503</code></strong> with its ticket and "poll <code>GET /api/tickets/&lt;ticket&gt;</code> instead". It does <em>not</em> fall back to a <code>202</code>. The job still runs, and the ticket can be polled.</li>
-          <li>A waiter <strong>doesn't notice</strong> a client that disconnects. Nothing reads the socket while the waiter sleeps. It sleeps until the verdict or the deadline, then the write fails harmlessly (<code>MSG_NOSIGNAL</code>).</li>
-          <li>The default wait deadline is <strong>600 s</strong> (<code>wait_timeout_ms</code>), not 60 s. <code>?wait=1</code> on the ticket route also uses 600 s.</li>
+          <li>When 1,024 waiters already exist, the client gets 503 with its ticket and the hint "poll <code>GET /api/tickets/&lt;ticket&gt;</code> instead". It does not get a 202. The job was already queued, so it still runs.</li>
+          <li>A waiter doesn't notice if its client disconnects. Nothing reads the socket while it is blocked. It wakes at the verdict or the deadline, and the write then fails harmlessly.</li>
+          <li>One thread per waiting client is simple and needs no <a class="tref" href="03-threads-and-locks.html#t-polling">polling</a>, but it doesn't scale to tens of thousands of clients. At that size you would keep the waiting sockets in an <a class="tref" href="04-network-and-event-loops.html#t-epoll">epoll</a> set watched by one thread.</li>
         </ul>
       </div>
-      <div class="callout impl">
-        <span class="box-label">Be careful · what one thread per waiter costs</span>
-        <p>This design is simple and needs no polling, but it doesn't scale to tens of thousands of waiting clients. At that scale you'd keep waiting sockets in an epoll set and have the publisher notify a single thread, for example through an <code>eventfd</code>. "We'd switch to an event-driven notifier beyond roughly a thousand concurrent waiters" is accurate. "The waiter design scales without limit" isn't.</p>
-      </div>
     </section>
 
-    <section id="check">
+    <section>
       <h2>Check yourself</h2>
-      <details class="q"><summary>Why is Content-Length checked against 2 MiB before malloc, not after?</summary><p>Checking after means the allocation already happened. A client claiming a huge size could exhaust memory or crash the server before any check runs.</p></details>
-      <details class="q"><summary>What does handed_off protect against?</summary><p>Closing a socket twice (which can close another client's reused fd) or never closing it (a leak). Exactly one owner closes it: the master when 0, the waiter when 1.</p></details>
-      <details class="q"><summary>Why is the job inserted into the table before the task is sent to a queue?</summary><p>A worker could receive the task immediately. If the job weren't in the table yet, cc_jt_acquire would find nothing and the task would be dropped.</p></details>
-      <details class="q"><summary>Why mq_timedsend with a deadline of now, instead of mq_send?</summary><p>mq_send blocks when the queue is full, which would freeze the only thread accepting connections. A past deadline turns it into "send or fail immediately".</p></details>
-      <details class="q"><summary>The waiting room is full. What does the client get, and does its job run?</summary><p>503 with the ticket and a hint to poll. The job was already queued, so it runs, and the ticket can be fetched later.</p></details>
-      <details class="q"><summary>When does eviction run?</summary><p>On the master thread, when a connection is accepted at least 30 s after the previous pass. An idle server never evicts.</p></details>
+      <details class="q"><summary>Why is Content-Length compared with 2 MiB before <code>malloc</code>, not after?</summary><p>Afterwards is too late: a client claiming a huge size could already have exhausted memory.</p></details>
+      <details class="q"><summary>What does <code>handed_off</code> prevent?</summary><p>Closing a socket twice (which can close another client's connection that reused the number) or never closing it. Exactly one owner closes it.</p></details>
+      <details class="q"><summary>Why is the job recorded before the task is sent?</summary><p>A worker could receive the task at once. If the job weren't in the table yet, the worker would find nothing and drop the task.</p></details>
+      <details class="q"><summary>Why <code>mq_timedsend</code> with a deadline of "now" instead of <code>mq_send</code>?</summary><p><code>mq_send</code> blocks when the queue is full, which would stop the only thread accepting connections.</p></details>
+      <details class="q"><summary>1,024 waiters already exist. What does the next waiting client get, and does its job run?</summary><p>503 with its ticket and a hint to poll. The job was already queued, so it runs.</p></details>
+      <details class="q"><summary>When does eviction run?</summary><p>On the master thread, when a connection arrives at least 30 s after the previous run. An idle server never evicts.</p></details>
     </section>
-
-    <div class="recap"><span class="box-label">Carried forward</span>start-up order and the shared <code>S</code> · accept loop: accept4, per-call timeouts, eviction on accept, read, route, free, close unless handed off · cc_http_read: 16 KiB header cap (431), 408 on silence, size check before malloc (413) · routes and strncmp prefix match · ownership flag · validation bounds and fail-fast · UUIDv4: 122 random bits, getrandom, predictable fallback, birthday bound · files via an || chain; disk I/O on the master as a trade-off · insert QUEUED → choose queue by flag bit → try-send, 503 on full · Path A 202 vs Path B waiter: cap 1,024 (503), 256 KiB detached, cond-wait up to 600 s, disconnects unnoticed.</div>
   </main>
   <div class="pager">
-    <a href="05-stress-testing.html"><span class="lbl">Back</span>← 5 · Stress testing</a>
-    <a class="next" href="07-part-2-state-and-queues.html"><span class="lbl">Next</span>Part 2 · State and queues →</a>
+    <a href="05-the-whole-system.html"><span class="lbl">Back</span>← 5 · The whole system</a>
+    <a class="next" href="07-part-2-state-and-queues.html"><span class="lbl">Next</span>7 · Queues and the job table →</a>
   </div>
 </div>
 </body>

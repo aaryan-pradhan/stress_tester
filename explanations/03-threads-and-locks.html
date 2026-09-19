@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Threads and Locks · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3 · Threads and locks · Code Evaluation Server</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <link rel="stylesheet" href="style.css">
@@ -12,47 +12,43 @@
 <script defer src="render.js"></script>
 </head>
 <body>
-<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="offline-note">Formulas are drawn by KaTeX, which loads from the internet. Without a connection they show as raw text.</div>
 <div class="page">
   <header class="masthead">
     <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">3 · Threads and locks</span></div>
-    <span class="stage-tag">Level 1 · Foundations 3 of 5</span>
+    <span class="stage-tag">Page 3 of 12</span>
     <h1 class="title">Threads, locks and condition variables</h1>
-    <p class="dek">Many threads in one process share everything, which is both why they're fast and why they corrupt each other. This page builds every tool the server uses to keep them safe: mutexes, read-write locks, condition variables, atomics and reference counts. It also shows how to size a thread pool.</p>
+    <p class="dek">Several threads in one process share all its memory. That makes them cheap and fast, and it lets them corrupt each other's data. This page builds every tool the server uses to stop that.</p>
+    <p class="defines"><span class="box-label">Defines</span><a href="#t-thread">Thread</a>, <a href="#t-stack">Stack</a>, <a href="#t-detached-thread">Detached thread</a>, <a href="#t-signal-mask">Signal mask</a>, <a href="#t-sigwait">sigwait</a>, <a href="#t-race-condition">Race condition</a>, <a href="#t-critical-section">Critical section</a>, <a href="#t-atomic-operation">Atomic operation</a>, <a href="#t-lock">Lock</a>, <a href="#t-mutex">Mutex</a>, <a href="#t-lock-order">Lock order</a>, <a href="#t-rwlock">rwlock</a>, <a href="#t-condition-variable">Condition variable</a>, <a href="#t-spurious-wake-up">Spurious wake-up</a>, <a href="#t-lost-wake-up">Lost wake-up</a>, <a href="#t-use-after-free">Use-after-free</a>, <a href="#t-reference-count">Reference count</a>, <a href="#t-thread-pool">Thread pool</a>, <a href="#t-worker">Worker</a>, <a href="#t-io-bound">I/O-bound</a>, <a href="#t-cpu-bound">CPU-bound</a>, <a href="#t-polling">Polling</a></p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>process vs thread and page tables from <a href="01-processes-and-files.html#s4">page 1, section 4</a> · blocking queues from <a href="02-ipc-and-signals.html#s4">page 2, section 4</a> · the monotonic clock from <a href="02-ipc-and-signals.html#s8">page 2, section 8</a>.</div>
-
     <section id="s1">
-      <h2>1. Threads</h2>
-      <p><span class="lec">OS Lec 3</span><span class="lec">OS Lec 15 · Concurrency</span></p>
-      <p>A <em class="term">thread</em> is one path of execution inside a process. Threads of the same process share its memory (one page table), its open fds and its signal handlers. Each thread has its own registers, program counter and <strong>stack</strong>. Switching between threads is cheaper than switching between processes, because the address space stays the same.</p>
+      <h2>1. Threads <span class="lec">OS Lec 3</span><span class="lec">OS Lec 15</span></h2>
+      <p class="def"><dfn id="t-thread">Thread</dfn> One sequence of instructions being carried out inside a <a class="tref" href="01-processes-and-files.html#t-process">process</a>. A process starts with one thread and can start more. All threads of a process share its <a class="tref" href="00-the-problem.html#t-memory">memory</a> and its <a class="tref" href="01-processes-and-files.html#t-fd">fds</a>. The <a class="tref" href="02-ipc-and-signals.html#t-scheduler">scheduler</a> runs threads, so threads of one process can run on different <a class="tref" href="01-processes-and-files.html#t-core">cores</a> at the same moment.</p>
+      <p class="def"><dfn id="t-stack">Stack</dfn> The region of memory that holds a function's local variables while it runs. Each thread has its own stack; everything else in the process's memory is shared.</p>
       <pre class="code"><code>pthread_t th;
-pthread_create(&amp;th, &amp;attr, fn, arg);   /* start fn(arg) on a new thread */
-pthread_join(th, &amp;ret);                 /* wait for it and collect its return value */</code></pre>
-      <p>Two thread attributes the server sets on purpose:</p>
-      <ul>
-        <li><strong>Stack size.</strong> glibc reserves 8 MiB of <em>virtual address space</em> per thread stack by default. Physical RAM is used only for the pages actually touched. A sleeping waiter touches a few KiB, but thousands of 8 MiB reservations still waste address space and page-table entries. Waiter threads ask for 256 KiB (<code>WAITER_STACK</code>).</li>
-        <li><strong>Detached.</strong> A finished <em>joinable</em> thread keeps its stack and bookkeeping until someone calls <code>pthread_join</code>, much like a zombie process (page 1, section 9). A <em>detached</em> thread frees itself when it returns. Nobody joins waiters or pool threads, so they're all detached.</li>
-      </ul>
-      <div class="callout impl">
-        <span class="box-label">In the code · every thread in the server</span>
-        <p>The master TCP thread (<code>main</code>), one signal thread, 32 AI threads, cores ÷ 2 execution threads, and one detached waiter thread per client waiting for a verdict. On the 4-CPU container that's \(1 + 1 + 32 + 2 = 36\) permanent threads, plus waiters.</p>
-      </div>
-      <div class="callout impl">
-        <span class="box-label">Correction to the study notes</span>
-        <p>"1,024 waiters × 8 MB = 8 GB of RAM" overstates it. The 8 MiB is <em>reserved virtual</em> memory, not RAM. The real reason to shrink it is to keep the address space and kernel bookkeeping small when there are many threads. The measured server with 500 waiters used 15.6 MB resident (<a href="11-results-and-takeaways.html#s4">results</a>).</p>
-      </div>
+pthread_create(&amp;th, &amp;attr, fn, arg);   /* start a new thread running fn(arg) */
+pthread_join(th, &amp;ret);                 /* block until it returns, and collect its result */</code></pre>
+      <p class="def"><dfn id="t-detached-thread" data-also="detached|detached threads">Detached thread</dfn> A thread nobody will <code>pthread_join</code>. It frees its own stack when it returns. A finished thread that isn't detached keeps its stack until someone joins it, just as a <a class="tref" href="01-processes-and-files.html#t-zombie">zombie</a> keeps its record until it is <a class="tref" href="01-processes-and-files.html#t-reap">reaped</a>.</p>
+      <p>By default each thread's stack reserves 8 <a class="tref" href="00-the-problem.html#t-kib">MiB</a> of <a class="tref" href="01-processes-and-files.html#t-virtual-address">address space</a>. Real memory is used only for the <a class="tref" href="01-processes-and-files.html#t-memory-page">memory pages</a> the thread actually touches. A thread that mostly sleeps touches a few KiB. Still, thousands of 8 MiB reservations waste address space, so this <a class="tref" href="00-the-problem.html#t-server">server</a> gives some threads 256 KiB stacks (page 6).</p>
     </section>
 
     <section id="s2">
-      <h2>2. Race conditions</h2>
-      <p><span class="lec">OS Lec 16 · Critical section</span></p>
-      <p>A <em class="term">race condition</em> (data race) happens when two threads access the same memory at the same time, at least one of them writes, and nothing orders them. The result depends on scheduling and can differ on every run. The code that touches the shared data is the <em class="term">critical section</em>.</p>
-      <div class="worked">
-        <span class="box-label">Worked example · a lost update</span>
-        <p><code>count++</code> is really three steps: read <code>count</code>, add 1, write it back. Start with <code>count = 0</code> and two threads:</p>
+      <h2>2. What threads change about fork, fds and signals</h2>
+      <p><strong><code>fork</code> copies only the calling thread.</strong> If some other thread was in the middle of updating shared data at that moment, the <a class="tref" href="01-processes-and-files.html#t-child">child</a> gets that data half-updated, with no thread left to finish it. So in a process with many threads, a child made by <code>fork</code> may only do a few simple things before <code>exec</code>. <code>posix_spawn</code> does exactly that, which is the second reason (after cost, page 1) this server starts <a class="tref" href="00-the-problem.html#t-program">programs</a> with it.</p>
+      <p><strong><a class="tref" href="01-processes-and-files.html#t-close-on-exec">Close-on-exec</a> must be set when the fd is created.</strong> If one thread creates an fd and marks it one line later, another thread can start a program in between, and that program keeps the fd. Options like <code>O_CLOEXEC</code> set the mark in the same <a class="tref" href="01-processes-and-files.html#t-system-call">system call</a> that creates the fd, so there is no gap.</p>
+      <p><strong>A <a class="tref" href="02-ipc-and-signals.html#t-signal">signal</a> sent to a process goes to any one of its threads.</strong> You don't choose which.</p>
+      <p class="def"><dfn id="t-signal-mask">Signal mask</dfn> The set of signals a thread has told the <a class="tref" href="01-processes-and-files.html#t-kernel">kernel</a> to hold back instead of delivering to it, set with <code>pthread_sigmask</code>. A new thread starts with its creator's mask.</p>
+      <p class="def"><dfn id="t-sigwait">sigwait</dfn> A call that <a class="tref" href="02-ipc-and-signals.html#t-block">blocks</a> until one of the given held-back signals arrives and returns its number, as an ordinary return value instead of a <a class="tref" href="02-ipc-and-signals.html#t-signal-handler">signal handler</a>.</p>
+      <div class="callout impl"><span class="box-label">In this project</span><p><code>main</code> in <code>src/server.c</code> holds back SIGINT and SIGTERM (the signals sent by Ctrl-C and by a normal shutdown) with <code>pthread_sigmask</code> before starting any thread. Every thread inherits that mask. One thread, <code>signal_thread</code>, calls <code>sigwait</code> and shuts the server down when one arrives. Page 8 shows the same rule forcing a setting in another library.</p></div>
+    </section>
+
+    <section id="s3">
+      <h2>3. Race conditions <span class="lec">OS Lec 16</span></h2>
+      <p class="def"><dfn id="t-race-condition" data-also="race">Race condition</dfn> Two threads use the same memory at the same time, at least one of them writes, and nothing controls the order. The result depends on timing and can differ on every run.</p>
+      <div class="worked"><span class="box-label">Worked example · a lost update</span>
+        <p><code>count++</code> is three steps: read <code>count</code>, add 1, write it back. Start with <code>count = 0</code> and two threads A and B:</p>
         <div class="tbl-wrap"><table>
           <thead><tr><th>Step</th><th>Thread A</th><th>Thread B</th><th>count in memory</th></tr></thead>
           <tbody>
@@ -62,133 +58,103 @@ pthread_join(th, &amp;ret);                 /* wait for it and collect its retur
             <tr><td>4</td><td></td><td>writes 0 + 1</td><td>1</td></tr>
           </tbody>
         </table></div>
-        <p>Two increments ran, but <code>count</code> is 1. In a job table the same pattern could lose a verdict or corrupt a linked list, and a corrupted list means following a garbage pointer: a crash.</p>
+        <p>Two increments ran; <code>count</code> is 1. In a linked list the same pattern can leave a pointer to freed memory, and following it <a class="tref" href="00-the-problem.html#t-crash">crashes</a> the program.</p>
       </div>
-    </section>
-
-    <section id="s3">
-      <h2>3. Mutexes</h2>
-      <p><span class="lec">OS Lec 16 · Mutex/locks</span></p>
-      <p>A <em class="term">mutex</em> (mutual exclusion lock) lets one thread at a time into a critical section:</p>
-      <pre class="code"><code>pthread_mutex_lock(&amp;job-&gt;mu);      /* wait until free, then take it          */
-job-&gt;tests_done = tests_done;       /* critical section: nobody else is here  */
-pthread_mutex_unlock(&amp;job-&gt;mu);    /* let the next thread in                 */</code></pre>
-      <p>With the increment above inside a critical section, steps 1–3 finish before B can begin, and the count ends at 2. A thread waiting for a pthread mutex sleeps in the kernel. It doesn't burn CPU spinning.</p>
-      <p>Rule of thumb: <strong>hold a lock as briefly as possible, and never do slow work (network, disk, other locks) while holding it.</strong> Every thread that wants the lock waits for as long as you hold it.</p>
+      <p class="def"><dfn id="t-critical-section" data-also="critical sections">Critical section</dfn> A piece of code that uses shared data and must not run in two threads at the same time.</p>
+      <p class="def"><dfn id="t-atomic-operation" data-also="atomic|atomics|atomically">Atomic operation</dfn> An operation the <a class="tref" href="01-processes-and-files.html#t-cpu">CPU</a> carries out as one step that no other thread can see half done. <code>atomic_fetch_add(&amp;count, 1)</code> from <code>&lt;stdatomic.h&gt;</code> is <code>count++</code> made atomic. It works for a single variable, not for several at once.</p>
     </section>
 
     <section id="s4">
-      <h2>4. Deadlock, and how lock order prevents it</h2>
-      <p><span class="lec">OS Lec 20 · Dining philosophers</span><span class="lec">OS Lec 21–22 · Deadlock</span></p>
-      <p>A <em class="term">deadlock</em> is a set of threads each waiting for something another one holds, forever. Lec 21 lists four conditions that must <em>all</em> hold: mutual exclusion, hold-and-wait, no preemption, and circular wait. Break any one and deadlock is impossible.</p>
-      <p>The practical tool is to break <strong>circular wait</strong> with a <em class="term">global lock order</em>. Number the locks, and require every thread that needs two of them to take the lower-numbered one first. A cycle would need some thread to take a higher lock and then a lower one, which the rule forbids. It's the same idea as the "odd–even" fix for the dining philosophers.</p>
-      <div class="callout impl">
-        <span class="box-label">In the code · one lock order, written down</span>
-        <p><code>include/jobtable.h</code> states it: the table lock is always taken <em>before</em> a job's mutex, and no code holds a job's mutex while taking the table lock. <code>cc_jt_evict</code> is the one function that holds both at once (table write lock, then each job's <code>mu</code> briefly), and it follows that order.</p>
-      </div>
-      <div class="callout impl">
-        <span class="box-label">Correction to the study notes</span>
-        <p>The notes say deadlock is "mathematically impossible because a thread never holds the global lock and a local lock at the same time". That's not quite true: eviction does hold both. What makes it safe is the fixed <em>order</em>. Nobody ever waits for the table lock while holding a job mutex, so no cycle can form. In an interview, say "consistent lock ordering", not "we never hold two locks".</p>
-      </div>
+      <h2>4. Mutexes <span class="lec">OS Lec 16</span></h2>
+      <p class="def"><dfn id="t-lock" data-also="locks|locked|locking">Lock</dfn> The general name for a variable that controls which threads may enter a critical section. The next definition and section 6 give two kinds. To <em>lock</em> is to take one; to <em>hold</em> it is to have taken it and not yet released it.</p>
+      <p class="def"><dfn id="t-mutex" data-also="mutexes">Mutex</dfn> Mutual-exclusion lock: a variable that lets only one thread at a time past it. <code>pthread_mutex_lock</code> blocks until no other thread holds it, then takes it; <code>pthread_mutex_unlock</code> releases it.</p>
+      <pre class="code"><code>pthread_mutex_lock(&amp;job-&gt;mu);      /* block until free, then take it        */
+job-&gt;tests_done = tests_done;       /* critical section: no other thread here */
+pthread_mutex_unlock(&amp;job-&gt;mu);    /* let the next thread in                */</code></pre>
+      <p>Put <code>count++</code> between lock and unlock, and step 2 of the example above can't happen until A has finished step 3. Rule: hold a lock as briefly as possible, and never do slow work (reading the <a class="tref" href="00-the-problem.html#t-disk">disk</a>, waiting for another computer) while holding it, because every thread wanting that lock waits the whole time.</p>
     </section>
 
     <section id="s5">
-      <h2>5. Read-write locks</h2>
-      <p><span class="lec">OS Lec 19 · Readers–writers</span></p>
-      <p>Many structures are read far more often than they're changed. A <em class="term">read-write lock</em> (<code>pthread_rwlock_t</code>) solves the readers–writers problem from Lec 19. Any number of readers can hold it at once (<code>pthread_rwlock_rdlock</code>), or exactly one writer with no readers (<code>pthread_rwlock_wrlock</code>). Lookups don't block each other; only inserts and deletes wait their turn.</p>
-      <p>Two cautions. A read-write lock costs more per operation than a mutex, so it only wins when reads dominate. And glibc's default policy <em>prefers readers</em>: a steady stream of readers can keep a writer waiting indefinitely (writer starvation, the "first readers–writers problem" from Lec 19).</p>
-      <div class="callout impl">
-        <span class="box-label">In the code · what the rwlock protects, and what it doesn't</span>
-        <p>In <code>cc_jobtable_t</code> the rwlock protects only the <em>structure</em> of the map: the bucket array, the chains (<code>next</code> pointers) and the count. Finding a ticket (<code>cc_jt_acquire</code>) takes it shared. Inserting (<code>cc_jt_create</code>) and evicting (<code>cc_jt_evict</code>) take it exclusively. A job's <em>contents</em> (state, progress, result) are protected by that job's own mutex, for the reason in section 6. Think filing cabinet vs folders: the rwlock guards the drawers, each folder has its own padlock.</p>
-      </div>
+      <h2>5. Deadlock with locks, and lock order <span class="lec">OS Lec 20–22</span></h2>
+      <p>Locks can <a class="tref" href="02-ipc-and-signals.html#t-deadlock">deadlock</a>: thread 1 holds lock A and waits for B, while thread 2 holds B and waits for A. A deadlock needs all four of these to be true at once:</p>
+      <ol>
+        <li><strong>mutual exclusion</strong>: a lock can be held by only one thread;</li>
+        <li><strong>hold and wait</strong>: a thread holds one lock while waiting for another;</li>
+        <li><strong>no preemption</strong>: nobody can take a lock away from its holder;</li>
+        <li><strong>circular wait</strong>: a cycle of threads, each waiting for a lock the next one holds.</li>
+      </ol>
+      <p>Remove any one and deadlock is impossible.</p>
+      <p class="def"><dfn id="t-lock-order">Lock order</dfn> A fixed rule for which lock to take first whenever a thread needs two. If every thread takes A before B, no thread can hold B while waiting for A, so a cycle (condition 4) can't form.</p>
+      <div class="callout impl"><span class="box-label">In this project</span><p><code>include/jobtable.h</code> writes the rule down: the lock on the whole table is always taken before the lock on any one entry, and nothing takes the table's lock while holding an entry's lock. One function, the cleanup that deletes old entries (page 7), holds both at once, in that order. So the reason there is no deadlock is the order, not that two locks are never held together.</p></div>
     </section>
 
     <section id="s6">
-      <h2>6. Condition variables</h2>
-      <p><span class="lec">OS Lec 17 · Condition variables</span></p>
-      <div class="plain"><span class="box-label">Plain idea</span><p>A condition variable is a bed next to a padlock. You lock the padlock, look at the data, and if it's not ready yet you lie down. Lying down unlocks the padlock for you, and you can't miss the wake-up call because checking and lying down are one atomic step.</p></div>
-      <p>A thread often needs to wait until something becomes true: "this job has a verdict". Checking in a loop (<em class="term">busy waiting</em>) wastes CPU and adds delay. A <em class="term">condition variable</em> lets the thread sleep in the kernel until another thread says the condition may have changed:</p>
-      <div class="eq">
-        \[ \begin{aligned} &amp;\texttt{lock}(m) \\ &amp;\textbf{while } \neg\,\text{condition}: \ \texttt{pthread\_cond\_wait}(cv,\ m) \\ &amp;\text{use the shared state} \\ &amp;\texttt{unlock}(m) \end{aligned} \]
-        <p class="note">\(m\) is a mutex, \(cv\) a condition variable. <code>pthread_cond_wait</code> atomically releases \(m\) and puts the thread to sleep; before returning it takes \(m\) again. The notifier changes the state while holding \(m\) and calls <code>pthread_cond_signal</code> (wake one) or <code>pthread_cond_broadcast</code> (wake all).</p>
-      </div>
-      <p>Three rules follow:</p>
-      <ol>
-        <li><strong>Re-check in a <code>while</code> loop.</strong> A wait may return without any signal (a <em>spurious wake-up</em>, which the POSIX spec explicitly allows), or another thread may have changed the state again before this one got the mutex back.</li>
-        <li><strong>Check and wait under the same mutex the notifier uses.</strong> Otherwise a <em>lost wake-up</em> is possible (worked example below).</li>
-        <li><strong>The partner lock must be a mutex.</strong> <code>pthread_cond_wait</code> takes a <code>pthread_mutex_t*</code>. You can't wait while holding a read-write lock. That's why each job has its own mutex even though the table has an rwlock.</li>
-      </ol>
-      <div class="worked">
-        <span class="box-label">Worked example · the lost wake-up, and why the mutex prevents it</span>
-        <p><strong>Without the mutex:</strong> the waiter checks "is the job finished?" and sees no. Before it calls wait, the publisher sets the state to finished and broadcasts. Nobody is waiting yet, so the broadcast wakes nobody. The waiter then calls wait and sleeps, and no further broadcast will ever come.</p>
-        <p><strong>With the mutex:</strong> the waiter holds \(m\) from its check until <code>pthread_cond_wait</code> has released it and gone to sleep, atomically. The publisher needs \(m\) to change the state, so it can only get in <em>before</em> the check (the waiter sees "finished" and never sleeps) or <em>after</em> the waiter is asleep (the broadcast wakes it).</p>
-      </div>
-      <p><code>pthread_cond_timedwait</code> adds a deadline. By default the deadline uses <code>CLOCK_REALTIME</code>, which can jump. <code>pthread_condattr_setclock(&amp;attr, CLOCK_MONOTONIC)</code> makes it use the clock that only moves forward (page 2, section 8).</p>
-      <div class="callout impl">
-        <span class="box-label">In the code · one mutex + condition variable per ticket</span>
-        <p>Each <code>cc_job_t</code> has its own <code>mu</code> and <code>cv</code>, created with a monotonic clock in <code>cc_jt_create</code>. A waiter runs the loop above in <code>cc_jt_wait</code>, with the condition "state is terminal". The verdict publisher <code>cc_jt_publish</code> sets the state under <code>mu</code> and calls <code>pthread_cond_broadcast</code>. It's a broadcast because several clients can wait on the same ticket (<code>GET /api/tickets/&lt;id&gt;?wait=1</code>). A publish wakes only threads waiting on <em>that</em> ticket.</p>
-      </div>
-      <div class="callout impl">
-        <span class="box-label">Be careful · "no polling" means no <em>state</em> polling</span>
-        <p>Waiters never check the job state on a timer. They sleep until the broadcast. But each wait still has a deadline (600 s by default), after which the client gets <code>WAIT_TIMEOUT</code>. And eviction runs when a connection arrives at least 30 s after the last pass. Nothing re-reads a job's state on a schedule.</p>
-      </div>
+      <h2>6. Read-write locks <span class="lec">OS Lec 19</span></h2>
+      <p class="def"><dfn id="t-rwlock" data-also="read-write lock|read-write locks|rwlocks">rwlock</dfn> Read-write lock: a lock that either many threads hold at once for reading (<code>pthread_rwlock_rdlock</code>), or exactly one thread holds for writing with no readers (<code>pthread_rwlock_wrlock</code>). Lookups don't wait for each other; only changes wait their turn.</p>
+      <p>Two limits. An rwlock costs more per use than a mutex, so it only pays off when reads are much more common than writes. And on Linux, by default, it lets new readers in while a writer is waiting, so a steady stream of readers can keep a writer waiting indefinitely.</p>
     </section>
 
     <section id="s7">
-      <h2>7. Atomics, reference counts and use-after-free</h2>
-      <p>An <em class="term">atomic</em> operation (<code>atomic_fetch_add</code> from <code>&lt;stdatomic.h&gt;</code>) reads and updates an integer as one indivisible hardware operation, so a single counter needs no mutex. This is Lec 16's "make the critical section atomic", done by the CPU.</p>
-      <p>A <em class="term">use-after-free</em> is touching memory after it has been <code>free</code>d. It usually crashes (SIGSEGV) or silently corrupts something else. In a server, the danger is one thread freeing a job while another still holds a pointer to it. A <em class="term">reference count</em> prevents that. Every holder of a pointer adds 1 when it takes the pointer and subtracts 1 when done, and the object may be freed only when the count is 0.</p>
-      <div class="callout impl">
-        <span class="box-label">In the code · why eviction can't free a job someone is using</span>
-        <p><code>cc_jt_acquire</code> increments <code>refs</code> <em>while still holding the table's read lock</em>. <code>cc_jt_evict</code> holds the write lock, so no acquire can run at the same time, and it frees only jobs that are finished, older than the TTL and have <code>refs == 0</code>. Once a job is unlinked no thread can find it again, so that zero can't change afterwards. A waiter or worker holding a reference keeps its job alive however long it takes. <a href="07-part-2-state-and-queues.html#s5">Part 2</a> follows the count through a whole job.</p>
+      <h2>7. Condition variables <span class="lec">OS Lec 17</span></h2>
+      <p>A thread often has to wait until something becomes true, for example "the <a class="tref" href="00-the-problem.html#t-test">test</a> run has finished". Checking over and over wastes CPU and notices late. Instead:</p>
+      <p class="def"><dfn id="t-condition-variable" data-also="condition variables|condvar">Condition variable</dfn> A variable one thread can block on until another thread tells it that something may have changed. It is always used together with a mutex.</p>
+      <pre class="code"><code>pthread_mutex_lock(&amp;m);
+while (!done)                        /* check the real condition               */
+    pthread_cond_wait(&amp;cv, &amp;m);      /* release m and block, as one step;
+                                        take m again before returning        */
+/* use the shared data */
+pthread_mutex_unlock(&amp;m);</code></pre>
+      <p>The thread that changes the data takes the same mutex, sets <code>done = 1</code>, calls <code>pthread_cond_signal(&amp;cv)</code> (wake one blocked thread) or <code>pthread_cond_broadcast(&amp;cv)</code> (wake all of them), and unlocks.</p>
+      <p class="def"><dfn id="t-spurious-wake-up" data-also="spurious wake-ups">Spurious wake-up</dfn> A return from <code>pthread_cond_wait</code> with no signal or broadcast. The POSIX standard allows it. That is one reason the check sits in a <code>while</code> loop, not an <code>if</code>; the other is that another thread may have changed the data again before this one got the mutex back.</p>
+      <p class="def"><dfn id="t-lost-wake-up">Lost wake-up</dfn> A thread checks "not done", but before it blocks, another thread sets done and broadcasts. Nobody was blocked yet, so the broadcast wakes nobody. Then the first thread blocks, and no further broadcast will ever come.</p>
+      <div class="worked"><span class="box-label">Worked example · why the mutex prevents a lost wake-up</span>
+        <p>The waiting thread holds <em>m</em> from its check until <code>pthread_cond_wait</code> has released it and blocked, in one step. The other thread needs <em>m</em> to set done. So it can act either before the check (the waiting thread sees done and never blocks) or after the waiting thread has blocked (the broadcast wakes it). There is no moment in between.</p>
       </div>
+      <p>Two more rules. A condition variable works only with a mutex, never with an rwlock. And <code>pthread_cond_timedwait</code> takes a deadline; by default the deadline is read on the calendar clock, which can jump, so this project switches each condition variable to the <a class="tref" href="02-ipc-and-signals.html#t-clock-monotonic">monotonic clock</a> with <code>pthread_condattr_setclock</code>.</p>
     </section>
 
     <section id="s8">
-      <h2>8. Thread pools, and how big to make them</h2>
-      <p><span class="lec">OS Lec 18 · Producer–consumer</span></p>
-      <p>A <em class="term">thread pool</em> is a fixed set of worker threads taking tasks from a shared queue. That's producer–consumer again: producers put tasks in, the pool's threads consume them. Creating threads once avoids paying for creation on every task, and the pool size caps how much work runs at once.</p>
-      <p>The right size depends on what a task spends its time doing:</p>
-      <div class="eq">
-        \[ \text{threads} \approx \text{cores} \times \left(1 + \frac{\text{time spent waiting}}{\text{time spent computing}}\right) \]
-        <p class="note">An I/O-bound task mostly waits (for a network reply), so many threads can share few cores. A CPU-bound task computes the whole time, so more threads than cores just take turns and add switching overhead.</p>
-      </div>
-      <div class="worked">
-        <span class="box-label">Worked example · two pools, two answers</span>
-        <p><strong>AI pool.</strong> An LLM request waits ~10 s and spends ~10 ms of CPU on JSON. The rule gives \(4 \times (1 + 10{,}000/10) = 4{,}004\) threads on 4 cores. Nobody wants 4,004 simultaneous API calls (rate limits), so the pool is capped at 32. The point is only that this pool may be far larger than the core count.</p>
-        <p><strong>Execution pool.</strong> A job runs the oracle and the candidate <em>at the same time</em>, both CPU-bound, so one job keeps about 2 cores busy. On 4 cores, \(4 / 2 = 2\) execution threads give roughly one runnable test process per core. A third concurrent job would put 6 CPU-bound processes on 4 cores, each getting about \(4/6 \approx 0.67\) of a core.</p>
-      </div>
+      <h2>8. Reference counts and use-after-free</h2>
+      <p class="def"><dfn id="t-use-after-free">Use-after-free</dfn> Using memory after it has been freed. Something else may already have been put there, so the program crashes or silently corrupts other data.</p>
+      <p class="def"><dfn id="t-reference-count" data-also="refcount|reference counts|refs">Reference count</dfn> A number stored with an object, counting how many threads currently hold a pointer to it. Each holder adds 1 when it takes the pointer and subtracts 1 when done. The object may be freed only when the count is 0. The count is changed with atomic operations.</p>
+      <p>Page 7 shows how this stops the server from freeing a record that another thread is still using.</p>
     </section>
 
     <section id="s9">
-      <h2>9. Blocking vs busy-waiting</h2>
-      <p><span class="lec">OS Lec 10 · Process states</span><span class="lec">OS Lec 17</span></p>
-      <p>The kernel scheduler keeps a <em>run queue</em> of threads ready to use a CPU, and many <em>wait queues</em> of threads sleeping until some event. A thread blocked in <code>mq_receive</code>, <code>pthread_cond_wait</code>, <code>accept</code> or <code>epoll_wait</code> sits on a wait queue and uses <strong>zero CPU</strong>. When the event happens (a message is sent, a broadcast is made), the kernel moves it back to the run queue. That's the Waiting → Ready transition from Lec 10.</p>
-      <p>A thread that <em>polls</em> (<code>while (!ready) {}</code>, or "check every 2 s") burns CPU on every check, whether or not anything changed, and notices a change only at its next check.</p>
-      <div class="eq">
-        \[ \text{requests from polling} = \text{clients} \times \frac{\text{job duration}}{\text{poll interval}} \qquad \text{worst-case notice delay} = \text{poll interval} \]
-      </div>
-      <div class="worked">
-        <span class="box-label">Worked example · the old web page</span>
-        <p>The original page asked <code>GET /status/:id</code> every 2 s, and each request ran a database query. With 500 clients waiting on 10-second jobs: \(500 \times 10 / 2 = 2{,}500\) status requests, and each client learns the result up to 2 s late. With a held request and a condition variable: 500 requests in total, and each client hears the moment the verdict is published.</p>
+      <h2>9. Thread pools <span class="lec">OS Lec 18</span></h2>
+      <p class="def"><dfn id="t-thread-pool" data-also="thread pools|pool|pools">Thread pool</dfn> A fixed set of threads, started once, that take pieces of work from a shared <a class="tref" href="02-ipc-and-signals.html#t-message-queue">queue</a>. The <a class="tref" href="02-ipc-and-signals.html#t-producer">producers</a> put work in; the pool's threads are the <a class="tref" href="02-ipc-and-signals.html#t-consumer">consumers</a>. Starting threads once avoids paying for it per piece of work, and the pool's size caps how much work runs at once.</p>
+      <p class="def"><dfn id="t-worker" data-also="workers">Worker</dfn> One thread of a thread pool.</p>
+      <p class="def"><dfn id="t-io-bound">I/O-bound</dfn> Work that spends most of its time blocked, waiting for a disk or another computer to answer. I/O means <a class="tref" href="00-the-problem.html#t-input">input</a> and <a class="tref" href="00-the-problem.html#t-output">output</a>.</p>
+      <p class="def"><dfn id="t-cpu-bound">CPU-bound</dfn> Work that keeps a core busy the whole time.</p>
+      <div class="eq">\[ \text{threads} \approx \text{cores} \times \left(1 + \frac{\text{time spent waiting}}{\text{time spent computing}}\right) \]<p class="note">A rough rule for sizing a pool. I/O-bound work can use many more threads than cores. CPU-bound work gains nothing from more threads than cores; they just take turns.</p></div>
+      <div class="worked"><span class="box-label">Worked example · the server's two pools</span>
+        <p><strong>The <a class="tref" href="00-the-problem.html#t-llm">LLM</a> pool.</strong> One request to the LLM waits about 10 s and computes about 10 ms. The rule gives \(4 \times (1 + 10{,}000/10) \approx 4{,}000\) threads on 4 cores. The server uses 32, because each thread is one request in progress and the LLM's provider limits how many you may send. The point is only that this pool may be much bigger than the number of cores.</p>
+        <p><strong>The test pool.</strong> Testing one <a class="tref" href="00-the-problem.html#t-candidate">candidate</a> runs it and the <a class="tref" href="00-the-problem.html#t-oracle">oracle</a> at the same time, both CPU-bound, so each candidate being tested keeps about 2 cores busy. On 4 cores, 2 threads give about one busy test program per core.</p>
       </div>
     </section>
 
-    <section id="check">
+    <section id="s10">
+      <h2>10. Blocking versus polling <span class="lec">OS Lec 10</span></h2>
+      <p class="def"><dfn id="t-polling" data-also="busy-waiting|busy waiting|busy-wait|poll interval">Polling</dfn> Checking again and again whether something has happened (<code>while (!ready) {}</code>, or "ask every 2 seconds"). Each check costs work whether or not anything changed, and a change is noticed only at the next check.</p>
+      <p>A thread blocked in <code>mq_receive</code>, <code>pthread_cond_wait</code> or <code>poll()</code> is on a kernel list of threads waiting for that event, and uses no CPU. When the event happens the kernel makes it runnable again at once.</p>
+      <div class="worked"><span class="box-label">Worked example · the original web page</span>
+        <p>The original web page asked for the status every 2 s. With 500 people each waiting 10 seconds for a result, that is \(500 \times 10 / 2 = 2{,}500\) requests, and each person learns the result up to 2 s late. With one waiting request per person and a condition variable: 500 requests, and each hears the moment the <a class="tref" href="00-the-problem.html#t-verdict">verdict</a> exists.</p>
+      </div>
+    </section>
+
+    <section>
       <h2>Check yourself</h2>
-      <details class="q"><summary>What exactly goes wrong in count++ without a lock?</summary><p>It's read–add–write. Two threads can both read the old value and both write old + 1, so one increment is lost.</p></details>
-      <details class="q"><summary>Name the four deadlock conditions. Which one does the job table's lock order break?</summary><p>Mutual exclusion, hold-and-wait, no preemption, circular wait. The fixed order (table lock before job mutex) breaks circular wait.</p></details>
-      <details class="q"><summary>Why does each job need its own mutex when the table already has a read-write lock?</summary><p>A condition variable can only wait with a mutex, never with an rwlock. Per-job mutexes also let different jobs be updated in parallel without touching the table lock.</p></details>
-      <details class="q"><summary>Why must a condition-variable wait be inside a while loop?</summary><p>Spurious wake-ups are allowed, and the state may have changed again before the thread got the mutex back. The loop re-checks the real condition every time it wakes.</p></details>
-      <details class="q"><summary>Describe the lost wake-up in two sentences, and what prevents it.</summary><p>The waiter checks "not done", then the publisher sets done and broadcasts before the waiter sleeps, so the waiter sleeps forever. Checking and sleeping under the same mutex the publisher must hold closes that window.</p></details>
-      <details class="q"><summary>Why 32 AI threads but only cores ÷ 2 execution threads?</summary><p>AI tasks mostly wait on the network, so many can share few cores (capped by API rate limits). Execution tasks are CPU-bound and each runs two processes at once, so about one job per two cores keeps timing fair.</p></details>
+      <details class="q"><summary>What goes wrong in <code>count++</code> without a lock?</summary><p>It is read, add, write. Two threads can both read the old value and both write old + 1, so one update is lost.</p></details>
+      <details class="q"><summary>Name the four deadlock conditions. Which does a lock order remove?</summary><p>Mutual exclusion, hold and wait, no preemption, circular wait. A lock order removes circular wait.</p></details>
+      <details class="q"><summary>Why must a condition-variable wait sit in a <code>while</code> loop?</summary><p>Spurious wake-ups are allowed, and the data may have changed again before the thread got the mutex back.</p></details>
+      <details class="q"><summary>Describe the lost wake-up, and what prevents it.</summary><p>The waiting thread checks "not done", the other thread sets done and broadcasts, then the waiting thread blocks forever. Checking and blocking under the same mutex the other thread needs leaves no gap.</p></details>
+      <details class="q"><summary>Why may the server's LLM pool be much bigger than its test pool?</summary><p>LLM requests are I/O-bound (mostly waiting), so many share few cores. Tests are CPU-bound.</p></details>
+      <details class="q"><summary>Why does <code>main</code> hold back SIGINT and SIGTERM in every thread and call <code>sigwait</code> in one?</summary><p>A signal sent to the process goes to an arbitrary thread. Holding it back everywhere and waiting in one thread makes delivery predictable, and shutdown runs as normal code.</p></details>
     </section>
-
-    <div class="recap"><span class="box-label">Carried forward</span>threads share memory and fds; stack size and detached threads · race conditions and the lost update · mutex and short critical sections · four deadlock conditions; lock order breaks circular wait · rwlock = readers–writers, reader preference · condition variables: atomic release-and-sleep, while loop, lost wake-up, broadcast, mutex only, monotonic deadline · atomics and refcounts against use-after-free · pool sizing for I/O-bound vs CPU-bound work · blocking (wait queue, 0 CPU) vs polling.</div>
   </main>
   <div class="pager">
     <a href="02-ipc-and-signals.html"><span class="lbl">Back</span>← 2 · Pipes, queues and signals</a>
-    <a class="next" href="04-network-and-event-loops.html"><span class="lbl">Next</span>4 · Networking and epoll →</a>
+    <a class="next" href="04-network-and-event-loops.html"><span class="lbl">Next</span>4 · Networks and epoll →</a>
   </div>
 </div>
 </body>

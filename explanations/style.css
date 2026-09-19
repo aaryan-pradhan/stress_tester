@@ -160,3 +160,13 @@ details.q{ background:var(--paper-raised); border:1px solid var(--rule); border-
 details.q summary{ cursor:pointer; font-weight:600; }
 details.q[open] summary{ margin-bottom:8px; }
 details.q p:last-child{ margin-bottom:0; }
+
+/* definitions: every term is defined once, in a .def box, before any use */
+.def{ background:var(--paper-raised); border:1px solid var(--rule); border-left:3px solid var(--accent); border-radius:0 6px 6px 0; padding:10px 16px; margin:14px 0; }
+.def dfn{ font-style:normal; font-weight:600; color:var(--accent); scroll-margin-top:20px; }
+.def dfn::after{ content:"."; color:var(--ink-soft); }
+a.tref{ color:inherit; text-decoration:underline dotted var(--accent); text-underline-offset:3px; }
+a.tref:hover{ color:var(--accent); }
+p.defines{ font-size:14px; color:var(--ink-soft); margin:12px 0 0; max-width:none; }
+p.defines .box-label{ display:inline; margin-right:8px; }
+p.defines a{ color:var(--ink-soft); }

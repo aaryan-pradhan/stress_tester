@@ -106,7 +106,7 @@
           <span class="box-label">Likely follow-up</span>
           <p><strong>"Pick a file and explain a tricky part."</strong> Choose <code>src/forkserver.c</code>: the constructor that runs before <code>main</code>, forks per test, and lets the child <em>return</em> into the program's own initialisers (Q8).</p>
         </div>
-        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Part 4, section 3</a></p>
+        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Page 9, section 3</a></p>
       </article>
 
       <article class="qa" id="q3">
@@ -123,7 +123,7 @@
           <span class="box-label">Likely follow-up</span>
           <p><strong>"How would you get persistence back?"</strong> Write the final verdict document to an append-only log or a small SQLite table on publish, and replay it at start-up. Queued jobs are cheap to lose, since the client gets an error and can resubmit.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s2">Page 2, section 2</a> · <a href="../explanations/07-part-2-state-and-queues.html#s5">Part 2, section 5</a></p>
+        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s4">Page 2, section 4</a> · <a href="../explanations/07-part-2-state-and-queues.html#s5">Page 7, section 5</a></p>
       </article>
     </section>
 
@@ -149,7 +149,7 @@
           <span class="box-label">Likely follow-up</span>
           <p><strong>"What if the server crashes with messages queued?"</strong> They're gone. I unlink both queues at start-up on purpose, because the job table is in memory and a replayed ticket would refer to a job no one knows about.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s1">Part 2, section 1</a> · <a href="../explanations/02-ipc-and-signals.html#s4">Page 2, section 4</a></p>
+        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s1">Page 7, section 1</a> · <a href="../explanations/02-ipc-and-signals.html#s6">Page 2, section 6</a></p>
       </article>
 
       <article class="qa" id="q5">
@@ -166,7 +166,7 @@
           <span class="box-label">Be careful</span>
           <p>Only the 2-thread configuration was benchmarked. Don't claim that 2 is optimal; say it's the safe default, and that 3 or 4 threads might add throughput at the risk of noisier timing.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/08-part-3-worker-pools.html#s5">Part 3, section 5</a> · <a href="../explanations/03-threads-and-locks.html#s8">Page 3, section 8</a></p>
+        <p class="review">Review: <a href="../explanations/08-part-3-worker-pools.html#s5">Page 8, section 5</a> · <a href="../explanations/03-threads-and-locks.html#s9">Page 3, section 9</a></p>
       </article>
 
       <article class="qa" id="q6">
@@ -183,7 +183,7 @@
           <span class="box-label">Be careful · say "simulated"</span>
           <p>The live Gemini API was never called: there was no API key. "Tested with a simulated LLM" is accurate; "handles Gemini traffic" is not.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/08-part-3-worker-pools.html#s6">Part 3, section 6</a></p>
+        <p class="review">Review: <a href="../explanations/08-part-3-worker-pools.html#s6">Page 8, section 6</a></p>
       </article>
 
       <article class="qa" id="q7">
@@ -200,7 +200,7 @@
           <span class="box-label">Likely follow-up</span>
           <p><strong>"Wouldn't clients rather wait than get a 503?"</strong> Some would. A better API would return a <code>Retry-After</code> estimate computed from queue depth and recent job duration. The 503 is the honest minimum.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/06-part-1-network-ingestion.html#s8">Part 1, section 8</a> · <a href="../explanations/07-part-2-state-and-queues.html#s1">Part 2, section 1</a></p>
+        <p class="review">Review: <a href="../explanations/06-part-1-network-ingestion.html#s8">Page 6, section 8</a> · <a href="../explanations/07-part-2-state-and-queues.html#s1">Page 7, section 1</a></p>
       </article>
     </section>
 
@@ -227,7 +227,7 @@
           <span class="box-label">Likely follow-up</span>
           <p><strong>"When does this fail?"</strong> A statically linked binary ignores <code>LD_PRELOAD</code>. I compile every binary myself, dynamically, so that can't happen here, and if it did the engine would time out waiting for READY after 5 s and report an internal error.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Part 4, section 3</a> · <a href="../explanations/01-processes-and-files.html#s10">Page 1, section 10</a></p>
+        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Page 9, section 3</a> · <a href="../explanations/01-processes-and-files.html#s11">Page 1, section 11</a></p>
       </article>
 
       <article class="qa" id="q9">
@@ -242,7 +242,7 @@
           <p>And one crash or <code>exit()</code> would end the whole run, and you'd lose the per-test exit status that a runtime error verdict depends on.</p>
           <p>Fork keeps the start-up saving and restores the one-process-per-test semantics. The measured price is small: on a+b, the forked candidate used 134 to 139 µs of CPU per test, and that includes running its <code>main</code>.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s2">Part 4, section 2</a></p>
+        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s2">Page 9, section 2</a></p>
       </article>
 
       <article class="qa" id="q10">
@@ -255,7 +255,7 @@
           <p>I frame the two directions differently. For requests I know the size in advance, so it's a 4-byte length followed by the bytes. For responses the program decides the size, so I use a delimiter: after the child exits, the fork server writes <code>---EOF-</code>, a 16-hex-digit nonce, <code>---</code>, and the exit fields. A fixed marker like <code>---EOF---</code> could be printed by the program itself; a random 64-bit nonce per job can't realistically be guessed, at 1 in \(2^{64}\) per attempt. And since the trailer is written after the child has exited, nothing from the program can follow it.</p>
           <p>Every pipe is enlarged to 1 MiB with <code>F_SETPIPE_SZ</code>, and my end is non-blocking. I also make sure no pipe sits at descriptor 3 or 4 before spawning, because the child expects its pipes exactly there, and one <code>dup2</code> could otherwise overwrite the other.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s4">Part 4, sections 4–5</a> · <a href="../explanations/04-network-and-event-loops.html#s7">Page 4, section 7</a></p>
+        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s4">Page 9, sections 4–5</a> · <a href="../explanations/04-network-and-event-loops.html#s7">Page 4, section 7</a></p>
       </article>
 
       <article class="qa" id="q11">
@@ -273,7 +273,7 @@
           <span class="box-label">Likely follow-up</span>
           <p><strong>"Level-triggered or edge-triggered?"</strong> Level-triggered, the default. I drain until <code>EAGAIN</code> anyway, so edge-triggered would work, but level-triggered can't lose an event if a read path returns early.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s6">Part 4, section 6</a> · <a href="../explanations/04-network-and-event-loops.html#s11">Page 4, section 11</a></p>
+        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s6">Page 9, section 6</a> · <a href="../explanations/04-network-and-event-loops.html#s10">Page 4, section 10</a></p>
       </article>
 
       <article class="qa" id="q12">
@@ -287,7 +287,7 @@
           <p>The runs were tight: the new 10,000-test runs spanned 4.33 to 4.51 s and the old ones 8.96 to 9.01 s, much smaller than the gap.</p>
           <p>What would make me doubt it: it's a two-point fit, on a trivial program, on one 4-vCPU arm64 VM. And the engines differ in more than fork servers: pipes versus memfds, wall-clock alarm versus CPU timers. On heavier programs the gap shrinks, because the solution's own work dominates. Sorting 1,000 integers against an O(n²) oracle costs 964 µs per test in the new engine. So I say "about 2× on small programs, mostly from removing exec".</p>
         </div>
-        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s2">Part 4, section 2</a> · <a href="../explanations/11-results-and-takeaways.html#s3">Results, section 3</a></p>
+        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s2">Page 9, section 2</a> · <a href="../explanations/11-results-and-takeaways.html#s3">Page 11, section 3</a></p>
       </article>
     </section>
 
@@ -310,7 +310,7 @@
           <p>A per-ticket condition variable also means a verdict wakes only the threads waiting on <em>that</em> ticket, not every waiter in the server.</p>
           <p>Two rules hold it together. The lock order is always table lock, then job mutex, and nothing takes them the other way round. And lifetime uses a reference count incremented under the read lock; eviction holds the write lock and frees only finished, expired jobs with zero references, so a sleeping waiter's job can't be freed under it.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s3">Part 2, sections 2–5</a> · <a href="../explanations/03-threads-and-locks.html#s5">Page 3, sections 5–7</a></p>
+        <p class="review">Review: <a href="../explanations/07-part-2-state-and-queues.html#s4">Page 7, sections 3–5</a> · <a href="../explanations/03-threads-and-locks.html#s6">Page 3, sections 6–8</a></p>
       </article>
 
       <article class="qa" id="q14">
@@ -324,7 +324,7 @@
           <p>To test it, a unit test creates 300 jobs with one waiter thread each, four publisher threads that publish in a racing order with random microsecond delays, and four reader threads snapshotting at random. Every waiter has a 20-second deadline, and none hit it; every one got its own ticket's result. Another check confirms a 50 ms timed wait really sleeps at least 45 ms instead of spinning.</p>
           <p>That's evidence, not proof. The next step would be running the suites under ThreadSanitizer, which I haven't done.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s6">Page 3, section 6</a> · <a href="../explanations/07-part-2-state-and-queues.html#s4">Part 2, sections 4–5</a></p>
+        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s7">Page 3, section 7</a> · <a href="../explanations/07-part-2-state-and-queues.html#s4">Page 7, sections 4–5</a></p>
       </article>
 
       <article class="qa" id="q15">
@@ -341,7 +341,7 @@
           <span class="box-label">Be careful</span>
           <p>The 0.10 s spread includes 500 Python client threads receiving responses; it isn't the server's wake-up latency. Don't quote it as "100 ms delivery latency".</p>
         </div>
-        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s9">Page 3, section 9</a> · <a href="../explanations/11-results-and-takeaways.html#s4">Results, section 4</a></p>
+        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s10">Page 3, section 10</a> · <a href="../explanations/11-results-and-takeaways.html#s4">Page 11, section 4</a></p>
       </article>
 
       <article class="qa" id="q16">
@@ -355,7 +355,7 @@
           <p>The replacement is event-driven. Keep waiting sockets in an epoll set, have the publisher hand finished tickets to one notifier thread through an <code>eventfd</code>, and have that thread write the responses. That's one thread for any number of waiters, and disconnects show up as <code>EPOLLRDHUP</code>. The accept side would move into the same loop, or use a small pool of acceptor threads.</p>
           <p>Across several machines, the in-memory table stops working at all. You'd need shared state, for example Redis with its own pub/sub, and a sticky or stateless way to route status requests.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/06-part-1-network-ingestion.html#s9">Part 1, section 9</a> · <a href="../explanations/04-network-and-event-loops.html#s5">Page 4, section 5</a></p>
+        <p class="review">Review: <a href="../explanations/06-part-1-network-ingestion.html#s9">Page 6, section 9</a> · <a href="../explanations/04-network-and-event-loops.html#s5">Page 4, section 5</a></p>
       </article>
     </section>
 
@@ -377,7 +377,7 @@
           <p>Then blame. If the candidate crashed, exited non-zero, or hit memory or output limits, that's its verdict regardless of the oracle, because a crash is a bug on its own. Otherwise, if the oracle failed in any way, it's a reference error: the right answer is unknown. Only then does a candidate timeout count, because when both are slow the test is probably too big. And only then do I compare outputs.</p>
           <p>The old engine got blame wrong: an oracle that took too long was reported as "time limit exceeded", which sends the user off optimising correct code. It also ignored exit codes, so a correct answer followed by <code>return 1</code> was accepted.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/10-part-5-verdicts.html#s3">Part 5, sections 3–4</a></p>
+        <p class="review">Review: <a href="../explanations/10-part-5-verdicts.html#s3">Page 10, sections 3–4</a></p>
       </article>
 
       <article class="qa" id="q18">
@@ -394,7 +394,7 @@
           <span class="box-label">Likely follow-up</span>
           <p><strong>"Can a program dodge the timer?"</strong> It could install a SIGPROF handler or reset the timer. The RLIMIT_CPU and wall-clock backstops still stop it, which is part of why this is a judge for honest code, not a sandbox.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s8">Page 2, section 8</a></p>
+        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s9">Page 2, section 9</a></p>
       </article>
 
       <article class="qa" id="q19">
@@ -407,7 +407,7 @@
           <p>Real numbers can match within a tolerance, if the request sets one: accept if the absolute difference, or the difference relative to the expected value, is within epsilon. Integers never get tolerance, even when it's set. A double only represents integers exactly up to \(2^{53}\), about \(9 \times 10^{15}\); beyond that \(10^{18}\) and \(10^{18}+1\) round to the same double, and a tolerant comparison would accept an off-by-one 64-bit answer. Tokens like <code>nan</code> or <code>inf</code> only match byte for byte.</p>
           <p>Where it's wrong: problems with several valid answers, such as any shortest path or any valid ordering. Those need a checker that validates the candidate's answer, and I don't support custom checkers, so a correct answer that differs from the oracle's would be reported as wrong.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/10-part-5-verdicts.html#s2">Part 5, section 2</a> · <a href="../explanations/05-stress-testing.html#s5">Page 5, section 5</a></p>
+        <p class="review">Review: <a href="../explanations/10-part-5-verdicts.html#s2">Page 10, section 2</a> · <a href="../explanations/00-the-problem.html#s7">Page 0, section 7</a></p>
       </article>
 
       <article class="qa" id="q20">
@@ -420,7 +420,7 @@
           <p>I'd be careful reading that. One case tests float tolerance, which the old engine never offered; without it, it's 14 of 24. The cases were written after I audited the old engine, so they target its known weaknesses. And I wrote both the rules and the cases, so they show the rules behave as designed, not that the design is complete. With 25 cases, each is 4 percentage points, so I talk about failure modes, not "40% more accurate".</p>
           <p>Below that are unit tests for the comparator and the verdict rules. The stronger check I'd add is external: replay real submissions from an online judge whose official verdicts are known.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s2">Results, section 2</a></p>
+        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s2">Page 11, section 2</a></p>
       </article>
     </section>
 
@@ -443,7 +443,7 @@
           <span class="box-label">Likely follow-up</span>
           <p><strong>"Anything that surprised you in the code itself?"</strong> A test meant to crash with a null-pointer write didn't. <code>g++ -O2</code> deleted the write, because writing through a null pointer is undefined behaviour; the program exited normally with no output, and the judge correctly said wrong answer. Clang on macOS crashed on the same code. I replaced it with an out-of-bounds read the optimiser can't remove.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s1">Results, section 1</a> · <a href="../explanations/01-processes-and-files.html#s10">Page 1, section 10</a></p>
+        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s1">Page 11, section 1</a> · <a href="../explanations/01-processes-and-files.html#s11">Page 1, section 11</a></p>
       </article>
 
       <article class="qa" id="q22">
@@ -456,7 +456,7 @@
           <p>But more tests hit diminishing returns fast. A bug triggered by one value in a million is found with only about 1% probability even at 10,000 tests. Those bugs need a generator that deliberately produces extremes, which is why the LLM prompt asks for boundary values on some seeds, not just random ones.</p>
           <p>The formula also assumes distinct tests. A generator seeded with <code>time(0)</code> repeats the same test all second; one ran 2,000 tests with a single distinct input. So the result reports distinct inputs, and every test's seed is derived from the job seed, which makes any failure reproducible.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/05-stress-testing.html#s3">Page 5, sections 3–4</a></p>
+        <p class="review">Review: <a href="../explanations/00-the-problem.html#s5">Page 0, sections 5–6</a></p>
       </article>
 
       <article class="qa" id="q23">
@@ -470,7 +470,7 @@
           <p>One thing I deliberately didn't count: in an early audit on macOS, the old engine got 0 of 5 concurrent tickets right. On Linux it got 8 of 8, so I treated the macOS result as a platform artefact and left it out.</p>
           <p>The "about 2,100 polling requests" figure isn't a benchmark at all; it's arithmetic from the measured wait time.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s6">Results, section 6</a></p>
+        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s6">Page 11, section 6</a></p>
       </article>
 
       <article class="qa" id="q24">
@@ -483,7 +483,7 @@
           <p>To run untrusted code I'd layer isolation. Run each fork server as an unprivileged user in its own namespaces: no network, a read-only file system except its memfds, its own PID namespace. Add a seccomp filter allowing only the system calls a CP solution needs, and a cgroup per job for memory, CPU and process count, which also gives accurate memory accounting instead of my stderr heuristic. In practice I'd wrap it in an existing tool such as nsjail or gVisor rather than write my own.</p>
           <p>The fork-server design survives that. Namespaces and seccomp can be applied once to the fork server and are inherited by every test's child.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Part 4, section 3</a></p>
+        <p class="review">Review: <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Page 9, section 3</a></p>
       </article>
 
       <article class="qa" id="q25">
@@ -502,7 +502,7 @@
           </ol>
           <p>I'd put correctness of the oracle first because it's the one failure the system can't see at all.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s7">Results, section 7</a></p>
+        <p class="review">Review: <a href="../explanations/11-results-and-takeaways.html#s7">Page 11, section 7</a></p>
       </article>
     </section>
 

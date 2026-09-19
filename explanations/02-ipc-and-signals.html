@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Pipes, Queues and Signals · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2 · Pipes, queues and signals · Code Evaluation Server</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
 <link rel="stylesheet" href="style.css">
@@ -12,190 +12,190 @@
 <script defer src="render.js"></script>
 </head>
 <body>
-<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="offline-note">Formulas are drawn by KaTeX, which loads from the internet. Without a connection they show as raw text.</div>
 <div class="page">
   <header class="masthead">
     <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">2 · Pipes, queues and signals</span></div>
-    <span class="stage-tag">Level 1 · Foundations 2 of 5</span>
+    <span class="stage-tag">Page 2 of 12</span>
     <h1 class="title">Pipes, queues, signals and limits</h1>
-    <p class="dek">How processes pass bytes and messages to each other, how the kernel interrupts a process, how to cap a program's time, memory and output, and how to wait for a child without waiting forever.</p>
+    <p class="dek">How processes pass bytes and messages to each other, how the kernel stops or interrupts a process, how to cap a program's time, memory and output, and how to wait for a child without waiting forever.</p>
+    <p class="defines"><span class="box-label">Defines</span><a href="#t-block">Block</a>, <a href="#t-pipe">Pipe</a>, <a href="#t-signal">Signal</a>, <a href="#t-default-action">Default action</a>, <a href="#t-signal-handler">Signal handler</a>, <a href="#t-undefined-behaviour">Undefined behaviour</a>, <a href="#t-wait-status">Wait status</a>, <a href="#t-orphan">Orphan</a>, <a href="#t-pdeathsig">PDEATHSIG</a>, <a href="#t-deadlock">Deadlock</a>, <a href="#t-memfd">memfd</a>, <a href="#t-file-offset">File offset</a>, <a href="#t-sendfile">sendfile</a>, <a href="#t-message">Message</a>, <a href="#t-producer">Producer</a>, <a href="#t-consumer">Consumer</a>, <a href="#t-message-queue">Message queue</a>, <a href="#t-backpressure">Backpressure</a>, <a href="#t-eintr">EINTR</a>, <a href="#t-rlimit">rlimit</a>, <a href="#t-exception">Exception</a>, <a href="#t-bad-alloc">std::bad_alloc</a>, <a href="#t-core-dump">Core dump</a>, <a href="#t-oom-killer">OOM killer</a>, <a href="#t-scheduler">Scheduler</a>, <a href="#t-wall-time">Wall time</a>, <a href="#t-cpu-time">CPU time</a>, <a href="#t-itimer-prof">Profiling timer</a>, <a href="#t-clock-monotonic">Monotonic clock</a>, <a href="#t-poll-call">poll()</a>, <a href="#t-pidfd">pidfd</a></p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>file descriptors, short reads and end of file from <a href="01-processes-and-files.html#s2">page 1, section 2</a> · fork and dup2 from <a href="01-processes-and-files.html#s3">sections 3</a> and <a href="01-processes-and-files.html#s7">7</a> · wait statuses from <a href="01-processes-and-files.html#s9">section 9</a>.</div>
-
     <section id="s1">
-      <h2>1. Pipes</h2>
-      <p><span class="lec">OS Lec 5 · pipe()</span></p>
-      <div class="plain"><span class="box-label">Plain idea</span><p>A pipe is a one-way tube with a small bucket in the middle, owned by the kernel. One process pours bytes in, another drinks them out. If the bucket is full, the pourer waits. If it's empty, the drinker waits.</p></div>
-      <p><code>pipe(p)</code> returns two fds: <code>p[1]</code> is the write end and <code>p[0]</code> the read end. After a <code>fork</code> both processes hold both ends, and each closes the end it doesn't use. The kernel buffer (the <em class="term">pipe capacity</em>) is 64 KiB by default on Linux.</p>
+      <h2>1. Blocking, and pipes <span class="lec">OS Lec 5</span></h2>
+      <p class="def"><dfn id="t-block" data-also="blocks|blocked|blocking">Block</dfn> A <a class="tref" href="01-processes-and-files.html#t-system-call">system call</a> <em>blocks</em> when it doesn't return until something happens, for example until data arrives. Meanwhile the <a class="tref" href="01-processes-and-files.html#t-kernel">kernel</a> doesn't run the calling <a class="tref" href="01-processes-and-files.html#t-process">process</a> at all, so it uses no <a class="tref" href="01-processes-and-files.html#t-cpu">CPU</a>.</p>
+      <p class="def"><dfn id="t-pipe">Pipe</dfn> A one-way channel for <a class="tref" href="00-the-problem.html#t-byte">bytes</a> between processes, kept by the kernel. <code>pipe(p)</code> creates one and returns two <a class="tref" href="01-processes-and-files.html#t-fd">fds</a>: <code>p[1]</code>, the <em>write end</em>, and <code>p[0]</code>, the <em>read end</em>. Bytes written to the write end come out of the read end in the same order.</p>
+      <p>Between the two ends the kernel keeps a <a class="tref" href="01-processes-and-files.html#t-buffer">buffer</a>, 64 <a class="tref" href="00-the-problem.html#t-kib">KiB</a> by default on Linux. That size is the pipe's <em>capacity</em>.</p>
       <ul>
-        <li>A writer blocks while the buffer is full.</li>
-        <li>A reader blocks while it's empty, or gets 0 (end of file) once <em>every</em> write end is closed.</li>
-        <li><code>fcntl(fd, F_SETPIPE_SZ, n)</code> enlarges the buffer. Unprivileged processes may go up to <code>/proc/sys/fs/pipe-max-size</code>, which was 1,048,576 bytes (1 MiB) in this project's container.</li>
+        <li>A <code>write</code> blocks while the buffer is full.</li>
+        <li>A <code>read</code> blocks while it is empty, and returns 0 (<a class="tref" href="01-processes-and-files.html#t-eof">EOF</a>) once every write end has been closed.</li>
+        <li><code>fcntl(fd, F_SETPIPE_SZ, n)</code> changes the capacity. A normal process may raise it up to 1 MiB, the limit in this project's setup.</li>
       </ul>
-      <div class="worked">
-        <span class="box-label">Worked example · how often does a writer block?</span>
-        <p>A program prints the numbers 1 to 200,000, one per line. Counting bytes, including each newline:</p>
-        <p>\[ 9 \times 2 + 90 \times 3 + 900 \times 4 + 9{,}000 \times 5 + 90{,}000 \times 6 + 100{,}001 \times 7 = 1{,}288{,}895 \text{ bytes.} \]</p>
-        <p>With a 64 KiB pipe that's \(1{,}288{,}895 / 65{,}536 \approx 19.7\) bufferfuls, so the writer needs the reader to drain about 20 times. With a 1 MiB pipe it's about 1.2. A reader that isn't reading at that moment stalls the writer.</p>
+      <p>The usual pattern: create a pipe, <code>fork</code>, and each process closes the end it doesn't use. After a <code>dup2</code> the <a class="tref" href="01-processes-and-files.html#t-child">child</a>'s <a class="tref" href="01-processes-and-files.html#t-stdout">stdout</a> can be the write end, so the <a class="tref" href="01-processes-and-files.html#t-parent">parent</a> reads everything the child prints.</p>
+      <div class="worked"><span class="box-label">Worked example · how often does a writer block?</span>
+        <p>A <a class="tref" href="00-the-problem.html#t-program">program</a> prints the numbers 1 to 200,000, one per line. That is 1,288,895 bytes. A 64 KiB pipe holds 65,536 bytes, so the writer fills it about \(1{,}288{,}895 / 65{,}536 \approx 20\) times and must wait each time for the reader to empty it. With a 1 MiB pipe, about 1.2 times.</p>
       </div>
     </section>
 
     <section id="s2">
-      <h2>2. SIGPIPE, and the classic pipe deadlock</h2>
-      <p>If a process writes to a pipe whose read ends are all closed, the kernel sends it <strong>SIGPIPE</strong> (signal 13), which kills it by default. A process that ignores SIGPIPE gets the error <code>EPIPE</code> from <code>write</code> instead. The server ignores it (<code>signal(SIGPIPE, SIG_IGN)</code> in <code>main</code>) so a vanished client can never kill it.</p>
-      <p>A parent with two children and two output pipes can <em class="term">deadlock</em>, each side waiting forever for the other, if it reads the pipes one after the other. While it reads child A to the end, child B fills its pipe and blocks. If A is waiting on something only B can do, nothing moves. The safe patterns are to read all pipes at once with an event loop (<a href="04-network-and-event-loops.html#s11">page 4</a>), or to avoid pipes for program output altogether (section 3).</p>
-      <div class="callout fix">
-        <span class="box-label">Bug found · three wrong verdicts from pipe handling in the original engine</span>
-        <p><code>fuzzer.c</code> read each pipe into a fixed 65,536-byte array, stopped at 65,535 bytes, read the candidate's output completely before the oracle's, then closed the read ends. In the Linux regression run:</p>
-        <ul>
-          <li>A 100,000-value test input became <code>GENERATOR ERROR (Signal 13)</code>. The parent stopped reading and closed the pipe while the generator was still writing.</li>
-          <li>Two identical 1,288,895-byte outputs became <code>RUNTIME ERROR (Signal 13) in User Code</code> for a correct solution.</li>
-          <li>A 69,894-byte output that was wrong only in its last line became a runtime error <em>blamed on the brute force</em>. The real wrong answer was never reported.</li>
-        </ul>
+      <h2>2. Signals</h2>
+      <p class="def"><dfn id="t-signal">Signal</dfn> A short notice the kernel delivers to a process, identified by a number. The kernel sends one when the process does something forbidden, and one process can send a signal to another with the <code>kill</code> system call.</p>
+      <p class="def"><dfn id="t-default-action">Default action</dfn> What happens to a process that receives a signal and hasn't said otherwise. For every signal in the table below, the default action is to end the process at once. That is what a <a class="tref" href="00-the-problem.html#t-crash">crash</a> is: the kernel sends a signal and the default action ends the program.</p>
+      <p class="def"><dfn id="t-signal-handler">Signal handler</dfn> A function a program registers to run when a given signal arrives, instead of the default action. A program can also choose to ignore a signal: <code>signal(SIGPIPE, SIG_IGN)</code>.</p>
+      <div class="tbl-wrap"><table>
+        <caption>Signals used in this project (numbers as on Linux)</caption>
+        <thead><tr><th>No.</th><th>Name</th><th>Sent when</th><th>Verdict here</th></tr></thead>
+        <tbody>
+          <tr><td>6</td><td>SIGABRT</td><td>the program calls <code>abort()</code>: a failed <code>assert</code>, or a C++ error nobody handled (section 8)</td><td><code>RUNTIME_ERROR</code>, or <code>MEMORY_LIMIT</code> (page 10)</td></tr>
+          <tr><td>7</td><td>SIGBUS</td><td>a bad <a class="tref" href="00-the-problem.html#t-memory">memory</a> access of an unusual kind</td><td><code>RUNTIME_ERROR</code></td></tr>
+          <tr><td>8</td><td>SIGFPE</td><td>whole-number division by zero, on some CPUs (see the box below)</td><td><code>RUNTIME_ERROR</code></td></tr>
+          <tr><td>9</td><td>SIGKILL</td><td>another process sent it; it can't be handled or ignored</td><td><code>TIME_LIMIT</code> if the <a class="tref" href="00-the-problem.html#t-test">test</a> system sent it for running too long</td></tr>
+          <tr><td>11</td><td>SIGSEGV</td><td>access to memory the process doesn't own: reading far outside an array, too-deep recursion</td><td><code>RUNTIME_ERROR</code></td></tr>
+          <tr><td>13</td><td>SIGPIPE</td><td>writing to a pipe whose read ends are all closed (section 4)</td><td><code>RUNTIME_ERROR</code></td></tr>
+          <tr><td>24</td><td>SIGXCPU</td><td>the CPU-time limit was passed (section 8)</td><td><code>TIME_LIMIT</code></td></tr>
+          <tr><td>25</td><td>SIGXFSZ</td><td>the file-size limit was passed (section 8)</td><td><code>OUTPUT_LIMIT</code></td></tr>
+          <tr><td>27</td><td>SIGPROF</td><td>a CPU-time timer ran out (section 9)</td><td><code>TIME_LIMIT</code></td></tr>
+        </tbody>
+      </table></div>
+      <p class="def"><dfn id="t-undefined-behaviour" data-also="undefined behavior">Undefined behaviour</dfn> Code that breaks a C or C++ rule, such as reading outside an array, for which the language promises nothing. The program might get SIGSEGV, might print garbage, or might seem to work. The <a class="tref" href="00-the-problem.html#t-compiler">compiler</a> may even assume it never happens and remove it.</p>
+      <div class="callout impl"><span class="box-label">Be careful · a crash is not guaranteed</span>
+        <p>One test case was first written as a write through a null pointer, expected to crash. With <code>g++ -O2</code> it didn't: the compiler removed the write, because it is undefined behaviour, and the program finished normally. The case now reads far outside an array instead, which the compiler can't remove.</p>
+        <p>Division by zero is also not guaranteed to crash. This project's measurements ran on an arm64 CPU (the kind in Apple's M-series chips), where dividing a whole number by zero gives 0 and no signal. On an x86-64 CPU (Intel and AMD) the same program gets SIGFPE.</p>
       </div>
     </section>
 
     <section id="s3">
-      <h2>3. memfd: an in-memory file instead of a pipe</h2>
-      <p><code>memfd_create(name, MFD_CLOEXEC)</code> returns an fd for an anonymous in-memory file. It lives in RAM, has no name on disk, and disappears when its last fd closes. Unlike a pipe it has <strong>no fixed capacity</strong>: writes just extend it, so a program writing to it never blocks waiting for a reader. Afterwards the owner can <code>lseek</code> back to offset 0 and read everything.</p>
-      <p>That makes it ideal as a test program's stdin and stdout:</p>
-      <ol>
-        <li>write the test into memfd A, rewind it, and <code>dup2</code> it onto fd 0. The program reads a real end of file after the last byte;</li>
-        <li><code>dup2</code> memfd B onto fd 1. The program's output accumulates there, however large, with no reader involved;</li>
-        <li>after the program exits, send B's contents on with <code>sendfile(pipe_fd, B, &amp;off, size)</code>. The kernel copies from the memfd into the pipe without the bytes passing through a user-space buffer.</li>
-      </ol>
-      <div class="callout impl">
-        <span class="box-label">In the code · both memfds live in the fork server</span>
-        <p><code>load_input</code> and the two <code>memfd_create</code> calls in <code>src/forkserver.c</code> build each test's stdin, stdout and stderr. <code>send_output</code> uses <code>sendfile</code> to stream stdout back to the worker once the child has exited. The pipes between worker and fork server still exist. They carry whole tests and whole results, and the worker drains them continuously, so the deadlock of section 2 can't happen.</p>
+      <h2>3. How a child ended: the wait status <span class="lec">OS Lec 11</span></h2>
+      <p class="def"><dfn id="t-wait-status">Wait status</dfn> The one integer <code>waitpid</code> fills in to say how a child ended. On Linux it is \(c \times 256\) if the child finished normally with <a class="tref" href="00-the-problem.html#t-exit-code">exit code</a> <em>c</em>, and <em>s</em> if signal number <em>s</em> ended it.</p>
+      <p>C macros decode it: <code>WIFEXITED(st)</code> is true for a normal finish and <code>WEXITSTATUS(st)</code> gives <em>c</em>; <code>WIFSIGNALED(st)</code> is true when a signal ended it and <code>WTERMSIG(st)</code> gives <em>s</em>. A shell prints a signal ending as \(128 + s\).</p>
+      <div class="worked"><span class="box-label">Worked example · three children, three wait statuses</span>
+        <p><code>main</code> returns 0: status 0. <code>WIFEXITED</code> true, <code>WEXITSTATUS</code> 0.</p>
+        <p>Prints the right answer, then returns 1: status \(1 \times 256 = 256\). <code>WEXITSTATUS</code> 1. A test system that only looks for signals calls this a pass. The original version of this project did, and reported <code>ACCEPTED</code>; this project reports <code>RUNTIME_ERROR</code>.</p>
+        <p>Reads far outside an array: SIGSEGV, status 11. The shell printed 139, which is \(128 + 11\).</p>
       </div>
+      <p class="def"><dfn id="t-orphan">Orphan</dfn> A child whose parent has ended while the child still runs. The kernel hands it to process 1, and it keeps running. For a test system that is dangerous: a crashed parent would leave test programs running forever.</p>
+      <p class="def"><dfn id="t-pdeathsig" data-also="PR_SET_PDEATHSIG">PDEATHSIG</dfn> A setting a process makes for itself with <code>prctl(PR_SET_PDEATHSIG, SIGKILL)</code>: "send me SIGKILL the moment my parent ends". Every test program this project starts, and every child those programs make, sets it, so none of them can become an orphan.</p>
     </section>
 
     <section id="s4">
-      <h2>4. POSIX message queues: a bounded buffer in the kernel</h2>
-      <p><span class="lec">OS Lec 18 · Producer–consumer</span></p>
-      <div class="plain"><span class="box-label">Plain idea</span><p>Remember the producer–consumer (bounded buffer) problem from Lec 18? A POSIX message queue is that exact buffer, already solved and built into the kernel. Producers put messages in, consumers take them out, full means producers wait, empty means consumers wait.</p></div>
-      <p>A <em class="term">POSIX message queue</em> is a kernel-managed queue of whole messages, opened by name: <code>mq_open("/ccs_exec_tasks", O_RDWR | O_CREAT, 0600, &amp;attr)</code>. A pipe is a byte stream. A queue keeps message boundaries: each <code>mq_send</code> delivers one whole message to exactly one <code>mq_receive</code>, even with many receivers.</p>
-      <div class="tbl-wrap"><table>
-        <thead><tr><th>Property</th><th>Behaviour</th></tr></thead>
-        <tbody>
-          <tr><td>Bounded</td><td>created with <code>mq_maxmsg</code> (how many messages) and <code>mq_msgsize</code> (largest message)</td></tr>
-          <tr><td>Blocking receive</td><td><code>mq_receive</code> sleeps in the kernel while the queue is empty, using no CPU</td></tr>
-          <tr><td>Blocking send</td><td><code>mq_send</code> sleeps while the queue is full: natural <em class="term">backpressure</em>, producers slow to the consumers' pace</td></tr>
-          <tr><td>Try without blocking</td><td><code>mq_timedsend</code> with a deadline that has already passed fails at once with <code>ETIMEDOUT</code> if the queue is full</td></tr>
-          <tr><td>Kernel limit</td><td>an unprivileged process can't set <code>mq_maxmsg</code> above <code>fs.mqueue.msg_max</code> (10 by default). Docker can raise it with <code>--sysctl fs.mqueue.msg_max=64</code></td></tr>
-          <tr><td>Persistence</td><td>a queue outlives the process that made it until <code>mq_unlink</code>; its depth is visible to anyone via <code>mq_getattr</code></td></tr>
-        </tbody>
-      </table></div>
-      <div class="callout impl">
-        <span class="box-label">In the code · small messages, code on disk</span>
-        <p>The queues ask for depth 64 and 256-byte messages (<code>CC_MQ_MAXMSG</code>, <code>CC_MQ_MSGSIZE</code> in <code>include/common.h</code>). If the kernel refuses 64 with <code>EINVAL</code>, <code>cc_mq_open</code> retries with 10. A message is one fixed-size <code>cc_task_t</code>: ticket, test count, limits, seed, submit time. Source code is far too big for 256 bytes, so it's written to the ticket directory and the message just says which ticket. At start-up <code>main</code> calls <code>mq_unlink</code> on both queues, because a queue left over from a crashed run would replay tickets the new process has never heard of.</p>
+      <h2>4. SIGPIPE, and a deadlock with pipes</h2>
+      <p>Writing to a pipe whose read ends are all closed gets SIGPIPE, which ends the writer. A process that ignores SIGPIPE gets an error instead: <code>write</code> returns -1 with <code>errno</code> set to <code>EPIPE</code>. This project's <a class="tref" href="00-the-problem.html#t-server">server</a> ignores SIGPIPE, so a vanished reader can never end it.</p>
+      <p class="def"><dfn id="t-deadlock">Deadlock</dfn> Two or more parties each blocked waiting for something only another of them can do. None of them can ever continue.</p>
+      <p>A parent reading two children's pipes one after the other can deadlock. While it blocks reading child A to the end, child B fills its pipe and blocks in <code>write</code>. If A is waiting for something only B can do, nothing moves again. The fixes: read all pipes at once (page 4, section 11), or don't use a pipe for a program's <a class="tref" href="00-the-problem.html#t-output">output</a> at all (section 5).</p>
+      <div class="callout fix"><span class="box-label">Bug found · three wrong <a class="tref" href="00-the-problem.html#t-verdict">verdicts</a> from pipe handling in the original version</span>
+        <p>The original read each pipe into a fixed 65,536-byte array, stopped at 65,535 bytes, read the <a class="tref" href="00-the-problem.html#t-candidate">candidate</a>'s output completely before the <a class="tref" href="00-the-problem.html#t-oracle">oracle</a>'s, and then closed the pipes. So:</p>
+        <ul>
+          <li>a 100,000-number <a class="tref" href="00-the-problem.html#t-input">input</a> was reported as a <a class="tref" href="00-the-problem.html#t-generator">generator</a> failure: the reader closed the pipe while the generator was still writing, and SIGPIPE ended the generator;</li>
+          <li>a correct candidate printing 1,288,895 bytes got <code>RUNTIME_ERROR</code> for the same reason;</li>
+          <li>a 69,894-byte output that was wrong only on its last line got a crash blamed on the oracle. The real wrong answer was never reported.</li>
+        </ul>
       </div>
     </section>
 
     <section id="s5">
-      <h2>5. Signals</h2>
-      <p>A <em class="term">signal</em> is a small asynchronous notification from the kernel, or from another process, to a process. Each has a number and a <em>default action</em>. For the signals below the default is to terminate the process, which is exactly how a judge learns that a program crashed: <code>WIFSIGNALED</code> and <code>WTERMSIG</code> from page 1.</p>
-      <div class="tbl-wrap"><table>
-        <caption>Signal numbers as on Linux (x86-64 and arm64 agree for these)</caption>
-        <thead><tr><th>No.</th><th>Name</th><th>Typical cause in a submission</th><th>Verdict here</th></tr></thead>
-        <tbody>
-          <tr><td>6</td><td>SIGABRT</td><td>failed <code>assert</code>, uncaught C++ exception</td><td>runtime error, or memory limit if stderr shows <code>std::bad_alloc</code></td></tr>
-          <tr><td>7</td><td>SIGBUS</td><td>bad memory access of another kind</td><td>runtime error</td></tr>
-          <tr><td>8</td><td>SIGFPE</td><td>integer division by zero on x86-64</td><td>runtime error</td></tr>
-          <tr><td>9</td><td>SIGKILL</td><td>sent by the judge; can't be caught or ignored</td><td>time limit if the judge's backstop sent it</td></tr>
-          <tr><td>11</td><td>SIGSEGV</td><td>out-of-bounds access, stack overflow</td><td>runtime error</td></tr>
-          <tr><td>13</td><td>SIGPIPE</td><td>writing to a closed pipe (section 2)</td><td>runtime error</td></tr>
-          <tr><td>14</td><td>SIGALRM</td><td><code>alarm()</code> expired (the old engine's time limit)</td><td>not used any more</td></tr>
-          <tr><td>24</td><td>SIGXCPU</td><td>CPU-time rlimit exceeded</td><td>time limit</td></tr>
-          <tr><td>25</td><td>SIGXFSZ</td><td>file-size rlimit exceeded</td><td>output limit</td></tr>
-          <tr><td>27</td><td>SIGPROF</td><td>profiling timer expired</td><td>time limit</td></tr>
-        </tbody>
-      </table></div>
-      <p><strong>Signals and threads.</strong> A signal aimed at a <em>process</em> (like SIGINT from Ctrl-C, or SIGALRM from <code>alarm</code>) is delivered to <em>any one</em> thread that hasn't blocked it. You don't choose which. The robust pattern is to block the signals in every thread and let one dedicated thread collect them with <code>sigwait</code>. That's what <code>main</code> does: <code>pthread_sigmask(SIG_BLOCK, {SIGINT, SIGTERM})</code> before creating any threads (they inherit the mask), then <code>signal_thread</code> waits for them and shuts the server down. <a href="08-part-3-worker-pools.html#s3">Part 3</a> shows why the same fact forces <code>CURLOPT_NOSIGNAL</code>.</p>
-      <div class="callout impl">
-        <span class="box-label">Be careful · division by zero doesn't always crash</span>
-        <p>On arm64, the architecture this project's container ran on, integer division by zero doesn't trap. A program computing <code>7 / 0</code> (divisor hidden from the optimiser) printed 0 and exited normally. On x86-64 the same program dies with SIGFPE. Name the platform before saying "the judge catches division by zero".</p>
-      </div>
+      <h2>5. memfd: a file that lives in memory</h2>
+      <p class="def"><dfn id="t-memfd">memfd</dfn> A <a class="tref" href="00-the-problem.html#t-file">file</a> that exists only in memory, with no name on <a class="tref" href="00-the-problem.html#t-disk">disk</a>. <code>memfd_create("name", MFD_CLOEXEC)</code> returns an fd for it. It disappears when its last fd is closed. It has no capacity limit: writes just make it longer, so a writer never blocks.</p>
+      <p class="def"><dfn id="t-file-offset" data-also="offset|lseek">File offset</dfn> The position in an open file where the next <code>read</code> or <code>write</code> happens. Each <code>read</code> moves it forward. <code>lseek(fd, 0, SEEK_SET)</code> moves it back to the start.</p>
+      <p>That makes a memfd a good <a class="tref" href="01-processes-and-files.html#t-stdin">stdin</a> and stdout for a test program:</p>
+      <ol>
+        <li>write the test's input into memfd A, move A's offset back to 0, and <code>dup2</code> A onto fd 0. The program reads the input and then gets a real EOF;</li>
+        <li><code>dup2</code> memfd B onto fd 1. Everything the program prints goes into B, however large, without anyone reading at the same time;</li>
+        <li>after the program ends, pass B's contents on.</li>
+      </ol>
+      <p class="def"><dfn id="t-sendfile">sendfile</dfn> A system call that copies bytes from one fd to another inside the kernel, without them passing through a buffer in the program. It saves one copy, not all copying.</p>
+      <div class="callout impl"><span class="box-label">In this project</span><p><code>src/forkserver.c</code> gives every test a fresh memfd for stdin, stdout and <a class="tref" href="01-processes-and-files.html#t-stderr">stderr</a>, and <code>send_output</code> uses <code>sendfile</code> to pass stdout on after the test program ends. Pipes still connect processes, but they carry whole tests and whole results, and the reading side always keeps reading, so the deadlock of section 4 can't happen.</p></div>
     </section>
 
     <section id="s6">
-      <h2>6. EINTR: a sleeping syscall interrupted</h2>
-      <p>If a signal arrives while a thread is blocked inside a syscall (<code>read</code>, <code>mq_receive</code>, <code>poll</code>, <code>nanosleep</code>…) and a handler runs, the syscall may return <code>-1</code> with <code>errno == EINTR</code>. Nothing went wrong. The thread was just woken early. The correct reaction is to retry, usually with the remaining work:</p>
-      <pre class="code"><code>/* cc_write_file, src/common.c */
-while (off &lt; len) {
-    ssize_t w = write(fd, data + off, len - off);
-    if (w &lt; 0 &amp;&amp; errno == EINTR) continue;   /* interrupted: try again, nothing lost */
-    if (w &lt;= 0) { close(fd); return -1; }    /* a real failure: disk full, I/O error */
-    off += (size_t)w;                         /* short write: remember how far we got */
-}</code></pre>
-      <p>You'll see the same <code>EINTR</code> retry around <code>mq_receive</code>, <code>mq_send</code>, <code>poll</code>, <code>epoll_wait</code>, <code>waitpid</code> and <code>nanosleep</code> throughout the code. <code>off</code> acts as a bookmark, so a retry resumes exactly where the last write stopped.</p>
+      <h2>6. POSIX message queues <span class="lec">OS Lec 18</span></h2>
+      <p class="def"><dfn id="t-message">Message</dfn> A group of bytes sent and received as one unit. A pipe carries a stream of bytes with no boundaries; a message always arrives whole.</p>
+      <p class="def"><dfn id="t-producer" data-also="producers">Producer</dfn> Code that creates pieces of work and hands them on.</p>
+      <p class="def"><dfn id="t-consumer" data-also="consumers">Consumer</dfn> Code that takes pieces of work and does them.</p>
+      <p class="def"><dfn id="t-message-queue" data-also="POSIX message queue|POSIX message queues|POSIX queue|POSIX queues|queue|queues">Message queue</dfn> A list of messages kept by the kernel, first in, first out, with a fixed maximum number of messages. Producers add messages with <code>mq_send</code>; consumers take them with <code>mq_receive</code>. Each message goes to exactly one consumer, even when many are waiting. Opened by name: <code>mq_open("/ccs_exec_tasks", ...)</code>. The version used here is defined by POSIX, a standard that Unix-like <a class="tref" href="01-processes-and-files.html#t-operating-system">operating systems</a> such as Linux follow.</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Property</th><th>Behaviour</th></tr></thead>
+        <tbody>
+          <tr><td>Bounded</td><td>created with <code>mq_maxmsg</code> (most messages) and <code>mq_msgsize</code> (largest message in bytes)</td></tr>
+          <tr><td>Empty</td><td><code>mq_receive</code> blocks until a message arrives</td></tr>
+          <tr><td>Full</td><td><code>mq_send</code> blocks until there is room</td></tr>
+          <tr><td>Send or fail at once</td><td><code>mq_timedsend</code> takes a deadline. If the deadline has already passed and the queue is full, it fails immediately with <code>ETIMEDOUT</code>.</td></tr>
+          <tr><td>Kernel limit</td><td>a normal process can't set <code>mq_maxmsg</code> above the kernel setting <code>fs.mqueue.msg_max</code>, which is 10 unless raised</td></tr>
+          <tr><td>Lifetime</td><td>a queue exists until <code>mq_unlink</code> removes it, even after the process that made it has ended. <code>mq_getattr</code> reports how many messages are in it.</td></tr>
+        </tbody>
+      </table></div>
+      <p class="def"><dfn id="t-backpressure">Backpressure</dfn> When a full stage makes the stage before it wait, instead of letting work pile up without limit. A full message queue gives it automatically: producers block in <code>mq_send</code> until consumers catch up.</p>
+      <div class="callout impl"><span class="box-label">In this project</span><p>The two queues ask for 64 messages of at most 256 bytes. If the kernel refuses 64, <code>cc_mq_open</code> in <code>src/common.c</code> tries again with 10. <a class="tref" href="00-the-problem.html#t-source-code">Source code</a> is far bigger than 256 bytes, so it is written to a <a class="tref" href="00-the-problem.html#t-directory">directory</a> on disk and the message only says where. At start-up both queues are removed with <code>mq_unlink</code> and made again, because a queue left over from a crashed run would hold work nobody remembers.</p></div>
     </section>
 
     <section id="s7">
-      <h2>7. Resource limits</h2>
-      <p><code>setrlimit</code> sets per-process <em class="term">resource limits</em> (rlimits). They're inherited across fork and exec, so a judge sets them in the child just before the program runs.</p>
-      <div class="tbl-wrap"><table>
-        <thead><tr><th>Limit</th><th>What happens when exceeded</th><th>Value used</th></tr></thead>
-        <tbody>
-          <tr><td><code>RLIMIT_AS</code> (address space)</td><td>allocation fails: <code>malloc</code> returns NULL, <code>new</code> throws <code>std::bad_alloc</code></td><td><code>memory_limit_mb</code>, default 256 MiB</td></tr>
-          <tr><td><code>RLIMIT_FSIZE</code> (file size)</td><td>a write past the limit raises SIGXFSZ</td><td>64 MiB (<code>CC_OUTPUT_LIMIT_MB</code>), on the stdout and stderr memfds</td></tr>
-          <tr><td><code>RLIMIT_CPU</code> (CPU seconds)</td><td>SIGXCPU when the soft limit passes; whole seconds only</td><td>limit rounded up to seconds, plus 1, as a coarse backstop</td></tr>
-          <tr><td><code>RLIMIT_CORE</code></td><td>no core-dump files</td><td>0</td></tr>
-        </tbody>
-      </table></div>
+      <h2>7. EINTR: a blocked call woken early</h2>
+      <p class="def"><dfn id="t-eintr">EINTR</dfn> The error a blocked system call returns when a signal handler ran while it was blocked. Nothing went wrong; the call was just woken early. The right reaction is to try again.</p>
+      <pre class="code"><code>/* cc_write_file, src/common.c */
+while (off &lt; len) {
+    ssize_t w = write(fd, data + off, len - off);
+    if (w &lt; 0 &amp;&amp; errno == EINTR) continue;   /* woken early: try again         */
+    if (w &lt;= 0) { close(fd); return -1; }     /* a real failure, such as a full disk */
+    off += (size_t)w;                          /* short write: remember how far we got */
+}</code></pre>
+      <p>This one loop handles both <a class="tref" href="01-processes-and-files.html#t-short-read">short writes</a> and EINTR. The same retry appears around every blocking call in the project.</p>
     </section>
 
     <section id="s8">
-      <h2>8. Wall time, CPU time, timers and clocks</h2>
-      <p><em class="term">Wall time</em> is what a clock on the wall shows. <em class="term">CPU time</em> is how long a CPU core actually ran the process (user plus system). They differ whenever a process waits, and whenever runnable processes outnumber cores.</p>
-      <div class="eq">
-        \[ \text{CPU time received} \approx \text{wall time} \times \min\!\left(1,\ \frac{\text{cores available}}{\text{runnable processes}}\right) \]
-        <p class="note">A rough rule for CPU-bound processes treated equally by the scheduler (<span class="lec">OS Lec 12–13</span> covers the scheduling algorithms).</p>
-      </div>
-      <div class="worked">
-        <span class="box-label">Worked example · why a wall-clock limit is unfair under load</span>
-        <p>A correct solution needs 0.8 s of CPU; the limit is 1 s. Alone on a core it finishes in about 0.8 s and passes. Now 8 CPU-bound processes share 4 cores: each gets \(\min(1, 4/8) = 0.5\) of a core, so it needs about \(0.8 / 0.5 = 1.6\) s of wall time. A 1 s <em>wall</em> limit fails it. A 1 s <em>CPU</em> limit still passes it.</p>
-      </div>
-      <p>Two timers matter. <code>alarm(s)</code> sends SIGALRM after \(s\) seconds of <em>wall</em> time. <code>setitimer(ITIMER_PROF, …)</code> sends SIGPROF after a given amount of <em>CPU</em> time, with millisecond precision. A child created by <code>fork</code> does <strong>not</strong> inherit its parent's timers, so the timer must be set in the child.</p>
-      <p>Two clocks matter too. <code>CLOCK_REALTIME</code> is the calendar clock. It can jump backwards or forwards when the time is corrected (by NTP, or when a VM wakes up). <code>CLOCK_MONOTONIC</code> only ever moves forward, so it's the right clock for "how long did this take" and "wake me in 5 s". Every duration in this server uses it (<code>cc_now_us</code> in <code>common.c</code>).</p>
-      <div class="callout impl">
-        <span class="box-label">In the code · CPU time decides, wall time is only a backstop</span>
-        <p>The fork server sets <code>ITIMER_PROF</code> to limit + 50 ms in each test's child, records CPU time with <code>wait4</code>, and kills a child still alive after \(2 \times \text{limit} + 200\) ms of wall time. That catches programs that <em>sleep</em> without using CPU. In the regression run an infinite loop under a 1,000 ms limit was stopped after 1,050 ms of CPU, and a program sleeping forever after 2,207 ms of wall time.</p>
-      </div>
+      <h2>8. Resource limits</h2>
+      <p class="def"><dfn id="t-rlimit" data-also="resource limit|resource limits|rlimits">rlimit</dfn> Resource limit: a cap the kernel enforces on one process, set with <code>setrlimit</code>. A child made by <code>fork</code> keeps its parent's limits, and they survive <code>exec</code>, so a test system sets them in the child just before the test program starts.</p>
+      <p class="def"><dfn id="t-exception" data-also="exceptions">Exception</dfn> C++'s way to report an error: <code>throw</code> jumps out of the current code to the nearest matching <code>catch</code>. If there is none, the program prints a message to stderr and calls <code>abort()</code>, which sends it SIGABRT.</p>
+      <p class="def"><dfn id="t-bad-alloc">std::bad_alloc</dfn> The exception C++'s <code>new</code> throws when it can't <a class="tref" href="01-processes-and-files.html#t-allocate">allocate</a> memory. <code>malloc</code> returns <code>NULL</code> instead.</p>
+      <p class="def"><dfn id="t-core-dump" data-also="core dumps">Core dump</dfn> A file holding a crashed process's memory, written for debugging. This project turns them off.</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Limit</th><th>What happens when passed</th><th>Value here</th></tr></thead>
+        <tbody>
+          <tr><td><code>RLIMIT_AS</code> (<a class="tref" href="01-processes-and-files.html#t-virtual-address">address space</a>)</td><td>allocation fails: <code>malloc</code> returns <code>NULL</code>, <code>new</code> throws <code>std::bad_alloc</code></td><td>the <a class="tref" href="00-the-problem.html#t-memory-limit">memory limit</a>, default 256 MiB</td></tr>
+          <tr><td><code>RLIMIT_FSIZE</code> (file size)</td><td>a write past it sends SIGXFSZ</td><td>the <a class="tref" href="00-the-problem.html#t-output-limit">output limit</a>, 64 MiB</td></tr>
+          <tr><td><code>RLIMIT_CPU</code> (CPU seconds)</td><td>SIGXCPU; whole seconds only</td><td>the <a class="tref" href="00-the-problem.html#t-time-limit">time limit</a> rounded up to seconds, plus 1, as a rough backstop</td></tr>
+          <tr><td><code>RLIMIT_CORE</code></td><td>no core dump is written</td><td>0</td></tr>
+        </tbody>
+      </table></div>
+      <p class="def"><dfn id="t-oom-killer">OOM killer</dfn> Out-of-memory killer: when the whole machine runs out of memory, the kernel picks a process, usually the one using the most, and sends it SIGKILL. An address-space rlimit stops a test program long before that point.</p>
     </section>
 
     <section id="s9">
-      <h2>9. Waiting for a child with a timeout: pidfd</h2>
-      <p><code>waitpid</code> blocks until a child exits, and has no timeout. <code>pidfd_open(pid)</code> (Linux 5.3+) returns an fd that becomes <em>readable</em> when that process exits. Pass it to <code>poll</code> with a timeout and you get "wait for this child, but at most \(t\) ms", with no signal handlers and no interference with other threads' children:</p>
-      <pre class="code"><code>/* wait_pid_timeout, src/engine.c (simplified) */
+      <h2>9. Wall time, CPU time, timers and clocks <span class="lec">OS Lec 12–13</span></h2>
+      <p class="def"><dfn id="t-scheduler">Scheduler</dfn> The part of the kernel that decides which process runs on which <a class="tref" href="01-processes-and-files.html#t-core">core</a>, and for how long. When more processes want to run than there are cores, it takes turns between them.</p>
+      <p class="def"><dfn id="t-wall-time" data-also="wall-clock time|wall clock|wall-clock">Wall time</dfn> Time as a clock on the wall measures it, from start to finish.</p>
+      <p class="def"><dfn id="t-cpu-time">CPU time</dfn> How long a core actually ran the process. It is less than the wall time whenever the process blocks or waits for its turn.</p>
+      <div class="worked"><span class="box-label">Worked example · why a wall-time limit is unfair on a busy machine</span>
+        <p>A correct solution needs 0.8 s of CPU time. The limit is 1 s. Alone on a core, it takes about 0.8 s of wall time and passes. Now 8 busy processes share 4 cores: the scheduler gives each about half a core, so it needs about 1.6 s of wall time. A 1 s wall-time limit fails it; a 1 s CPU-time limit still passes it.</p>
+      </div>
+      <p class="def"><dfn id="t-itimer-prof" data-also="ITIMER_PROF">Profiling timer</dfn> Set with <code>setitimer(ITIMER_PROF, ...)</code>: the kernel sends SIGPROF once the process has used a given amount of CPU time, precise to the millisecond. A child made by <code>fork</code> does <em>not</em> keep its parent's timers, so it must set its own.</p>
+      <p class="def"><dfn id="t-clock-monotonic" data-also="CLOCK_MONOTONIC|monotonic clock|monotonic">Monotonic clock</dfn> A clock that only moves forward, <code>CLOCK_MONOTONIC</code>. The calendar clock, <code>CLOCK_REALTIME</code>, can jump forward or back when the time is corrected. Durations and deadlines should use the monotonic clock, and every duration in this project does (<code>cc_now_us</code> in <code>src/common.c</code>).</p>
+      <div class="callout impl"><span class="box-label">In this project · CPU time decides, wall time is a backstop</span><p>Each test program's child sets a profiling timer at the time limit + 50 ms of CPU time. <code>wait4</code> reports the CPU time used. A child still alive after \(2 \times \text{limit} + 200\) ms of wall time is sent SIGKILL: that catches programs that sleep without using the CPU. Measured: an endless loop under a 1,000 ms limit was stopped after 1,050 ms of CPU time; a program sleeping forever after 2,207 ms of wall time.</p></div>
+    </section>
+
+    <section id="s10">
+      <h2>10. Waiting for a child with a timeout: pidfd</h2>
+      <p><code>waitpid</code> blocks until the child ends, with no time limit. To wait "at most <em>t</em> ms" two more pieces are needed.</p>
+      <p class="def"><dfn id="t-poll-call" data-also="poll()">poll()</dfn> A system call that blocks until at least one fd in a given list is ready (has data to read, say), or until a timeout in milliseconds passes. It returns how many fds are ready: 0 means the timeout passed.</p>
+      <p class="def"><dfn id="t-pidfd">pidfd</dfn> An fd that refers to one process, from <code>pidfd_open(pid)</code> (Linux 5.3 or later). It becomes ready to read when that process ends.</p>
+      <pre class="code"><code>/* wait_pid_timeout, src/engine.c (shortened) */
 int pidfd = syscall(SYS_pidfd_open, pid, 0);
 struct pollfd p = {.fd = pidfd, .events = POLLIN};
-if (poll(&amp;p, 1, timeout_ms) == 0) kill(pid, SIGKILL);   /* 0 ready fds = timed out */
+if (poll(&amp;p, 1, timeout_ms) == 0) kill(pid, SIGKILL);   /* 0 ready fds: the timeout passed */
 close(pidfd);
-waitpid(pid, &amp;status, 0);                                /* reap; the status is now final */</code></pre>
-      <div class="callout impl">
-        <span class="box-label">Correction to the study notes · what pidfd really buys here</span>
-        <p>The notes say pidfd is needed because "PID 1050 might be recycled and <code>kill(1050)</code> would hit an innocent process". For <em>your own unreaped child</em> that can't happen. A child that has exited stays a zombie, holding its PID, until you reap it, so its number can't be reused before your <code>waitpid</code>. Here the kill always comes before the reap. The real gain is a <strong>timed</strong> wait without a SIGCHLD handler or a sleep-and-check loop. pidfd does also protect against recycling, which matters when you signal processes you <em>didn't</em> create or have already reaped. A pidfd is a kernel handle, not a "cryptographic" pointer.</p>
-      </div>
-      <div class="callout impl">
-        <span class="box-label">In the code · two uses</span>
-        <p><code>wait_child</code> in <code>src/forkserver.c</code> enforces the per-test wall-clock backstop. It falls back to a 1 ms <code>waitpid(WNOHANG)</code> loop if <code>pidfd_open</code> is unavailable. <code>wait_pid_timeout</code> in <code>src/engine.c</code> gives <code>g++</code> 60 s to compile (<code>CC_COMPILE_TIMEOUT_MS</code>).</p>
-      </div>
+waitpid(pid, &amp;status, 0);                               /* reap it; the wait status is now final */</code></pre>
+      <p>This project uses it twice: <code>src/engine.c</code> gives <code>g++</code> at most 60 s, and <code>src/forkserver.c</code> enforces each test's wall-time backstop.</p>
     </section>
 
-    <section id="check">
+    <section>
       <h2>Check yourself</h2>
-      <details class="q"><summary>Why can reading two pipes one after the other deadlock, while reading them with an event loop can't?</summary><p>While you block on pipe A, child B can fill pipe B and block. If A needs B to progress, nobody moves. An event loop reads whichever pipe has data, so no child stays blocked on a full pipe.</p></details>
-      <details class="q"><summary>What does a memfd give a test program's stdout that a pipe doesn't?</summary><p>No capacity limit, so the program never blocks waiting for a reader. It also has a real end of file when used as stdin.</p></details>
-      <details class="q"><summary>A queue is full. What happens to mq_send, and to mq_timedsend with a deadline of "now"?</summary><p>mq_send sleeps until there's space (backpressure). mq_timedsend with an already-passed deadline returns -1 at once with ETIMEDOUT.</p></details>
-      <details class="q"><summary>Why does the server block SIGINT and SIGTERM in all threads and use sigwait in one?</summary><p>A process-directed signal goes to an arbitrary thread that hasn't blocked it. Blocking it everywhere and waiting in one thread makes the delivery predictable and lets shutdown code run as normal code, not inside a signal handler.</p></details>
-      <details class="q"><summary>Why is the per-test limit enforced on CPU time, with wall time only as a backstop?</summary><p>Wall time depends on how busy the machine is, so a correct program could fail under load. CPU time measures the program's own work. The wall backstop only catches programs that sleep or block.</p></details>
-      <details class="q"><summary>Why is CLOCK_MONOTONIC used for every duration?</summary><p>CLOCK_REALTIME can jump when the system time is corrected. A jump would make timeouts too long or too short, and measured durations wrong. The monotonic clock only moves forward.</p></details>
+      <details class="q"><summary>Why can reading two pipes one after the other deadlock?</summary><p>While the reader blocks on pipe A, child B fills pipe B and blocks in <code>write</code>. If A needs B to continue, nothing moves.</p></details>
+      <details class="q"><summary>What does a memfd give a test program's stdout that a pipe doesn't?</summary><p>No capacity limit, so the program never blocks waiting for a reader.</p></details>
+      <details class="q"><summary>A message queue is full. What does <code>mq_send</code> do, and what does <code>mq_timedsend</code> with an already-passed deadline do?</summary><p><code>mq_send</code> blocks until there is room (backpressure). <code>mq_timedsend</code> fails at once with <code>ETIMEDOUT</code>.</p></details>
+      <details class="q"><summary>A program prints the right answer and returns 1. Wait status, and verdict?</summary><p>256: <code>WIFEXITED</code> true, <code>WEXITSTATUS</code> 1. <code>RUNTIME_ERROR</code>.</p></details>
+      <details class="q"><summary>Why is the time limit measured in CPU time, with wall time only as a backstop?</summary><p>Wall time depends on how busy the machine is. CPU time measures only the program's own work. The backstop catches programs that sleep.</p></details>
+      <details class="q"><summary>Why use the monotonic clock for every duration?</summary><p>The calendar clock can jump when the time is corrected, which would make timeouts and measurements wrong.</p></details>
     </section>
-
-    <div class="recap"><span class="box-label">Carried forward</span>pipes: 64 KiB default, F_SETPIPE_SZ to 1 MiB, block when full/empty · SIGPIPE/EPIPE and the sequential-read deadlock · memfd + sendfile · POSIX mq = kernel bounded buffer, backpressure, try-send, msg_max · signal table and default actions; process signals hit any thread, so block + sigwait · EINTR means retry · RLIMIT_AS/FSIZE/CPU/CORE · CPU vs wall time, ITIMER_PROF, monotonic clock · pidfd + poll = timed wait on a child.</div>
   </main>
   <div class="pager">
     <a href="01-processes-and-files.html"><span class="lbl">Back</span>← 1 · Processes and files</a>

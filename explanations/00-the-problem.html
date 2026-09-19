@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>0 · The problem · Code Evaluation Server</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="style.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script defer src="render.js"></script>
+</head>
+<body>
+<div class="offline-note">Formulas are drawn by KaTeX, which loads from the internet. Without a connection they show as raw text.</div>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">0 · The problem</span></div>
+    <span class="stage-tag">Page 0 of 12</span>
+    <h1 class="title">The problem, and how to test for it</h1>
+    <p class="dek">What this project is for, told without any computer-systems words. Only basic C or C++ is assumed: variables, functions, loops, arrays, pointers, <code>main</code>.</p>
+    <p class="defines"><span class="box-label">Defines</span><a href="#t-program">Program</a>, <a href="#t-bit">Bit</a>, <a href="#t-byte">Byte</a>, <a href="#t-kib">KiB</a>, <a href="#t-memory">Memory</a>, <a href="#t-disk">Disk</a>, <a href="#t-file">File</a>, <a href="#t-directory">Directory</a>, <a href="#t-source-code">Source code</a>, <a href="#t-compiler">Compiler</a>, <a href="#t-binary">Binary</a>, <a href="#t-input">Input</a>, <a href="#t-output">Output</a>, <a href="#t-problem-statement">Problem statement</a>, <a href="#t-constraints">Constraints</a>, <a href="#t-online-judge">Online judge</a>, <a href="#t-candidate">Candidate</a>, <a href="#t-brute-force">Brute force</a>, <a href="#t-oracle">Oracle</a>, <a href="#t-prng">PRNG</a>, <a href="#t-seed">Seed</a>, <a href="#t-generator">Generator</a>, <a href="#t-reference">Reference</a>, <a href="#t-stress-testing">Stress testing</a>, <a href="#t-test">Test</a>, <a href="#t-big-o">Big-O notation</a>, <a href="#t-crash">Crash</a>, <a href="#t-exit-code">Exit code</a>, <a href="#t-time-limit">Time limit</a>, <a href="#t-memory-limit">Memory limit</a>, <a href="#t-output-limit">Output limit</a>, <a href="#t-verdict">Verdict</a>, <a href="#t-blame">Blame</a>, <a href="#t-false-negative">False negative</a>, <a href="#t-false-positive">False positive</a>, <a href="#t-probability">Probability</a>, <a href="#t-distinct-inputs">Distinct inputs</a>, <a href="#t-64-bit">64-bit</a>, <a href="#t-splitmix64">splitmix64</a>, <a href="#t-whitespace">Whitespace</a>, <a href="#t-token">Token</a>, <a href="#t-floating-point">Floating-point number</a>, <a href="#t-tolerance">Tolerance</a>, <a href="#t-llm">LLM</a>, <a href="#t-prompt">Prompt</a>, <a href="#t-server">Server</a>, <a href="#t-client">Client</a></p>
+  </header>
+  <main>
+
+    <section id="s1">
+      <h2>1. Programs, bytes and files</h2>
+      <p class="def"><dfn id="t-program">Program</dfn> A list of instructions that a computer carries out one after another.</p>
+      <p class="def"><dfn id="t-bit">Bit</dfn> The smallest unit of data a computer stores: a 0 or a 1.</p>
+      <p class="def"><dfn id="t-byte">Byte</dfn> 8 bits. One byte can hold a whole number from 0 to 255, or one character of plain English text (<code>'A'</code> is stored as the number 65).</p>
+      <p class="def"><dfn id="t-kib" data-also="MiB|GiB">KiB</dfn> 1 KiB (kibibyte) is 1,024 bytes. 1 MiB is 1,024 KiB = 1,048,576 bytes. 1 GiB is 1,024 MiB. Written kB, MB and GB, the same prefixes mean powers of 1,000 instead: 1 MB = 1,000,000 bytes.</p>
+      <p class="def"><dfn id="t-memory" data-also="RAM">Memory</dfn> The computer's fast working storage, also called RAM. A running program keeps its variables here. Everything in memory is lost when the power goes off.</p>
+      <p class="def"><dfn id="t-disk">Disk</dfn> Slower storage that keeps its contents when the power goes off.</p>
+      <p class="def"><dfn id="t-file">File</dfn> A named sequence of bytes kept on disk.</p>
+      <p class="def"><dfn id="t-directory">Directory</dfn> A named group of files (a folder). Its path, like <code>/tmp/ccserver</code>, lists the directories that contain it, separated by <code>/</code>.</p>
+      <p class="def"><dfn id="t-source-code">Source code</dfn> A program written as text in a programming language such as C or C++. People write it; a computer can't carry it out directly.</p>
+      <p class="def"><dfn id="t-compiler" data-also="compile|compiled|compiling">Compiler</dfn> A program that translates source code into instructions the computer's chip can carry out directly. To <em>compile</em> is to run the compiler. This project uses <code>g++</code>, the GNU C++ compiler.</p>
+      <p class="def"><dfn id="t-binary" data-also="executable">Binary</dfn> The compiler's result: a file of machine instructions, ready to run. Also called an executable.</p>
+      <p class="def"><dfn id="t-input">Input</dfn> The text a program reads while it runs. In C++, <code>std::cin &gt;&gt; x</code> reads input.</p>
+      <p class="def"><dfn id="t-output">Output</dfn> The text a program writes while it runs. In C++, <code>std::cout &lt;&lt; x</code> writes output.</p>
+    </section>
+
+    <section id="s2">
+      <h2>2. The problem this project solves</h2>
+      <p class="def"><dfn id="t-problem-statement">Problem statement</dfn> In competitive programming, the text describing a problem: what the input looks like, what output to produce, and limits on the input's sizes and values.</p>
+      <p class="def"><dfn id="t-constraints">Constraints</dfn> The limits the problem statement promises about the input, for example "1 ≤ n ≤ 100,000".</p>
+      <p class="def"><dfn id="t-online-judge" data-also="judge">Online judge</dfn> A website that compiles your solution, runs it on hidden inputs, and tells you whether it passed. Codeforces and LeetCode are online judges.</p>
+      <p>When an online judge says your solution failed on its 37th hidden input, it usually doesn't show you that input. You have to guess which input breaks your code. This project finds such an input for you.</p>
+    </section>
+
+    <section id="s3">
+      <h2>3. Stress testing</h2>
+      <p class="def"><dfn id="t-candidate">Candidate</dfn> Your solution: the program being tested.</p>
+      <p class="def"><dfn id="t-brute-force">Brute force</dfn> A way to solve a problem by trying every possibility. It is simple enough to be obviously correct, and usually far too slow for large inputs.</p>
+      <p class="def"><dfn id="t-oracle">Oracle</dfn> A second solution to the same problem that you trust to be correct, usually a brute force. Its output is taken as the right answer.</p>
+      <p class="def"><dfn id="t-prng" data-also="pseudo-random">PRNG</dfn> A function that produces a sequence of numbers that look random but are fully decided by one starting number. C++ provides <code>std::mt19937_64</code>.</p>
+      <p class="def"><dfn id="t-seed">Seed</dfn> The starting number given to a PRNG. The same seed always produces the same sequence.</p>
+      <p class="def"><dfn id="t-generator">Generator</dfn> A program that reads one seed and prints one valid input for the problem. Same seed, same input.</p>
+      <p class="def"><dfn id="t-reference">Reference</dfn> The oracle and the generator together. Either you supply them, or a program writes them for you from the problem statement (section 8).</p>
+      <p class="def"><dfn id="t-stress-testing" data-also="stress test">Stress testing</dfn> Running the candidate and the oracle on many generated inputs and comparing their outputs, to find an input where the candidate is wrong.</p>
+      <p class="def"><dfn id="t-test">Test</dfn> One round of stress testing: one seed → the generator makes one input → the oracle and the candidate each run once on it → their outputs are compared.</p>
+      <pre class="code"><code>for k = 1 .. n:
+    input    = generator(seed_k)
+    expected = oracle(input)
+    got      = candidate(input)
+    if the candidate failed to run properly:   report it and stop
+    if got differs from expected:             report input, expected, got; stop
+report "passed n tests"</code></pre>
+      <p>Everything else in this project exists to run this loop fast, safely and correctly for many people at once.</p>
+      <p class="def"><dfn id="t-big-o" data-also="O(n)|O(n²)|O(n^3)|O(n³)">Big-O notation</dfn> A way to say how a program's running time grows with the input size <em>n</em>. O(n) grows in step with n. O(n²) grows with n × n: ten times more input takes a hundred times longer.</p>
+      <p>The loop only works if the oracle is right on every input the generator makes, and finishes quickly. That is why generators keep inputs small. An O(n³) brute force is instant at n = 10 and hopeless at n = 100,000.</p>
+    </section>
+
+    <section id="s4">
+      <h2>4. What can go wrong in one run, and the verdict</h2>
+      <p class="def"><dfn id="t-crash" data-also="crashed|crashes">Crash</dfn> A program is stopped before it finishes because it did something not allowed, such as reading outside an array. Pages 1 and 2 show exactly how the stop happens.</p>
+      <p class="def"><dfn id="t-exit-code">Exit code</dfn> A number a program reports when it finishes: the value <code>main</code> returns. 0 means success; anything else means the program itself says something went wrong.</p>
+      <p class="def"><dfn id="t-time-limit">Time limit</dfn> The longest a run may take. Here the default is 1,000 ms per test.</p>
+      <p class="def"><dfn id="t-memory-limit">Memory limit</dfn> The most memory a run may use. Here the default is 256 MiB.</p>
+      <p class="def"><dfn id="t-output-limit">Output limit</dfn> The most output a run may write. Here it is 64 MiB per test.</p>
+      <p class="def"><dfn id="t-verdict">Verdict</dfn> The final answer about a candidate: one name from the table below. Once given, it never changes.</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Verdict</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>ACCEPTED</code></td><td>every test's output matched the oracle</td></tr>
+          <tr><td><code>WRONG_ANSWER</code></td><td>on some test the candidate's output differed from the oracle's</td></tr>
+          <tr><td><code>RUNTIME_ERROR</code></td><td>the candidate crashed, or finished with a non-zero exit code</td></tr>
+          <tr><td><code>TIME_LIMIT</code></td><td>the candidate ran longer than the time limit</td></tr>
+          <tr><td><code>MEMORY_LIMIT</code></td><td>the candidate asked for more memory than the memory limit</td></tr>
+          <tr><td><code>OUTPUT_LIMIT</code></td><td>the candidate wrote more than the output limit</td></tr>
+          <tr><td><code>COMPILE_ERROR</code></td><td>the compiler rejected the candidate's source code</td></tr>
+          <tr><td><code>REFERENCE_ERROR</code></td><td>the oracle or the generator failed, so nothing is known about the candidate</td></tr>
+          <tr><td><code>LLM_ERROR</code></td><td>the program that writes references (section 8) failed</td></tr>
+          <tr><td><code>INTERNAL_ERROR</code></td><td>the testing system itself failed</td></tr>
+        </tbody>
+      </table></div>
+      <p class="def"><dfn id="t-blame">Blame</dfn> Which program a failure belongs to. If the oracle runs too long, the right answer is unknown, so nothing can be said about the candidate. Reporting <code>TIME_LIMIT</code> would send you off to speed up correct code. The right verdict is <code>REFERENCE_ERROR</code>.</p>
+      <p class="def"><dfn id="t-false-negative">False negative</dfn> Reporting <code>ACCEPTED</code> for a candidate that has a bug. The bug was missed.</p>
+      <p class="def"><dfn id="t-false-positive">False positive</dfn> Reporting a failure for a correct candidate, or blaming it for the oracle's or generator's failure.</p>
+      <p>Wrong verdicts come from three places:</p>
+      <ol>
+        <li><strong>Bugs in the testing system.</strong> Examples found in this project's original version: comparing outputs byte by byte (false positives), ignoring exit codes (false negatives). These can be fixed and tested.</li>
+        <li><strong>Randomness.</strong> Random tests can miss a bug (section 5). No testing system can remove this.</li>
+        <li><strong>A wrong oracle or a generator that breaks the constraints.</strong> The testing system can't detect this from outputs alone.</li>
+      </ol>
+    </section>
+
+    <section id="s5">
+      <h2>5. How likely is a bug to be found?</h2>
+      <p class="def"><dfn id="t-probability">Probability</dfn> A number from 0 to 1 saying how often something happens. 0 is never, 1 is always, 0.25 is one time in four.</p>
+      <p>Suppose a bug shows up on a fraction <em>p</em> of the inputs the generator can make, and each test's input is chosen independently of the others. One test misses the bug with probability \(1-p\). All <em>n</em> tests miss it with probability \((1-p)^n\). So:</p>
+      <div class="eq">\[ P(\text{found within } n \text{ tests}) = 1 - (1-p)^n \]<p class="note">On average the bug first appears at test \(1/p\).</p></div>
+      <div class="worked"><span class="box-label">Worked example · a bug on 1 input in 1,000</span>
+        <p>\(p = 0.001\), so one test misses it with probability 0.999.</p>
+        <p>100 tests (what the original version ran): \(0.999^{100} \approx 0.905\). Found with probability about \(1 - 0.905 = 9.5\%\).</p>
+        <p>10,000 tests (this project's default): \(0.999^{10000} \approx 0.000045\). Found with probability about 99.995%.</p>
+        <p>In the project's test suite, a case built this way first failed at test 711. That is one random result; the average would be test 1,000.</p>
+      </div>
+      <p>More tests don't help with very rare inputs. If a bug needs \(a = 10^6\) exactly, and <em>a</em> is picked evenly from 1 to \(10^6\), then \(p = 10^{-6}\) and even 10,000 tests find it with probability about 1%. That kind of bug needs a generator that deliberately produces extreme values.</p>
+    </section>
+
+    <section id="s6">
+      <h2>6. Seeds make failures repeatable</h2>
+      <p>If the testing system picks every seed, it can report the seed of a failing test, and you can rerun the generator with that seed to get the exact input back.</p>
+      <p>A generator that ignores its seed breaks this. One seeded with the current time (<code>srand(time(0))</code>) changes seed only once per second, so every test in the same second gets the same input. "Passed 10,000 tests" might then mean one input tested 10,000 times.</p>
+      <p class="def"><dfn id="t-distinct-inputs">Distinct inputs</dfn> How many different inputs a run actually produced. This project reports it with every result, so a generator that repeats itself is visible.</p>
+      <p class="def"><dfn id="t-64-bit" data-also="64-bit integer|64-bit number">64-bit</dfn> Stored in 64 bits. A 64-bit whole number without a sign can be anything from 0 to \(2^{64}-1 \approx 1.8 \times 10^{19}\).</p>
+      <p class="def"><dfn id="t-splitmix64">splitmix64</dfn> A fixed formula that scrambles a 64-bit number, so nearby inputs (41, 42, 43) give unrelated-looking outputs. Test <em>k</em> uses seed \(\text{splitmix64}(s + k)\), where <em>s</em> is one seed chosen for the whole run.</p>
+    </section>
+
+    <section id="s7">
+      <h2>7. Comparing two outputs fairly</h2>
+      <p class="def"><dfn id="t-whitespace">Whitespace</dfn> Characters that only make space: the space, the tab, the newline (<code>\n</code>) and the carriage return (<code>\r</code>).</p>
+      <p class="def"><dfn id="t-token">Token</dfn> A run of characters between whitespace. <code>"12  7\n"</code> has two tokens, <code>12</code> and <code>7</code>.</p>
+      <p>Online judges almost never compare outputs byte by byte: a trailing space or a missing final newline is not a wrong answer. This project splits both outputs into tokens and compares token 1 with token 1, token 2 with token 2, and so on.</p>
+      <div class="worked"><span class="box-label">Worked example · one answer, spelled two ways</span>
+        <p>Oracle output <code>"1 2 3\n"</code>. Candidate output <code>"1\n2\n3   \n\n"</code>. Both are the tokens 1, 2, 3, so they match. A byte-by-byte comparison would call this wrong. The original version did exactly that.</p>
+      </div>
+      <p class="def"><dfn id="t-floating-point" data-also="double">Floating-point number</dfn> How a computer stores a number with a fractional part, such as 0.4324. C++'s <code>double</code> uses 64 bits and keeps about 15–16 significant digits, so most results are slightly rounded.</p>
+      <p class="def"><dfn id="t-tolerance">Tolerance</dfn> How far two floating-point answers may differ and still count as equal. With tolerance ε, answers <em>a</em> (oracle) and <em>b</em> (candidate) match if \(|a-b| \le \varepsilon\) or \(|a-b| \le \varepsilon \cdot |a|\). The second form allows a relative error, which matters for large numbers. Here the field is <code>float_tolerance</code>, default 0 (exact).</p>
+      <p>Whole numbers are always compared exactly, even when tolerance is on. A double stores every whole number exactly only up to \(2^{53} \approx 9 \times 10^{15}\). Above that, \(10^{18}\) and \(10^{18}+1\) become the same double, so a tolerant comparison would accept an off-by-one answer.</p>
+      <p>One limit: some problems accept several correct answers (any shortest path, say). Those need a <em>checker</em>, a program that validates the candidate's answer instead of comparing it with one expected answer. This project has no checkers, so on such problems a correct candidate can get <code>WRONG_ANSWER</code>.</p>
+    </section>
+
+    <section id="s8">
+      <h2>8. When an LLM writes the reference</h2>
+      <p class="def"><dfn id="t-llm">LLM</dfn> Large language model: a program that writes text, including source code, in reply to a text instruction. This project uses Google's Gemini.</p>
+      <p class="def"><dfn id="t-prompt">Prompt</dfn> The text instruction sent to an LLM.</p>
+      <p>If you give only the problem statement, the LLM writes the oracle and the generator. That saves work and adds three risks:</p>
+      <ol>
+        <li><strong>A shared misunderstanding.</strong> If the LLM misreads the problem the same way you did, the oracle agrees with your wrong candidate. Nothing in the outputs shows it.</li>
+        <li><strong>Invalid inputs.</strong> A generator that breaks the constraints (n = 0 when n ≥ 1 is promised) can make a correct candidate fail.</li>
+        <li><strong>Inputs too big for the oracle.</strong> The oracle runs out of time and the verdict is <code>REFERENCE_ERROR</code>, which says nothing about the candidate.</li>
+      </ol>
+      <p>This project's prompt asks for small inputs on most seeds, extreme values on some seeds, and a generator seeded only from the seed it reads, never from the clock.</p>
+    </section>
+
+    <section id="s9">
+      <h2>9. Where this is going</h2>
+      <p class="def"><dfn id="t-server">Server</dfn> A program that keeps running and answers requests sent to it by other programs, often from other computers.</p>
+      <p class="def"><dfn id="t-client">Client</dfn> A program that sends requests to a server. A web browser is a client.</p>
+      <p>This project is a server. You send it a candidate plus a reference (or a problem statement). It runs the stress-testing loop up to 100,000 times and sends back a verdict. Doing that for many clients at once, safely and quickly, needs ideas from how computers run programs. Pages 1 to 4 define those ideas, and page 5 puts the whole server together from them.</p>
+    </section>
+
+    <section>
+      <h2>Check yourself</h2>
+      <details class="q"><summary>Why does stress testing need an oracle? Why not just check the candidate doesn't crash?</summary><p>Most wrong solutions don't crash; they print a wrong number. Only a second, trusted answer shows that.</p></details>
+      <details class="q"><summary>A bug hits 1 input in 1,000. How likely is it to be found in 100 tests, and in 10,000?</summary><p>About 9.5% and about 99.995%: \(1 - 0.999^n\).</p></details>
+      <details class="q"><summary>The oracle runs out of time on a test. What verdict, and why?</summary><p><code>REFERENCE_ERROR</code>. The right answer is unknown, so the candidate can't be judged. Blaming it would be a false positive.</p></details>
+      <details class="q"><summary>Why are whole numbers compared exactly even with tolerance on?</summary><p>Above \(2^{53}\) a double can't tell neighbouring whole numbers apart, so tolerance could accept an off-by-one answer.</p></details>
+      <details class="q"><summary>Why does every result report distinct inputs?</summary><p>A generator that ignores its seed repeats one input, so "passed 10,000 tests" could mean one test. The count exposes it.</p></details>
+    </section>
+  </main>
+  <div class="pager">
+    <a href="index.html"><span class="lbl">Back</span>← Contents</a>
+    <a class="next" href="01-processes-and-files.html"><span class="lbl">Next</span>1 · Processes and files →</a>
+  </div>
+</div>
+</body>
+</html>
