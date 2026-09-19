@@ -58,7 +58,7 @@
           <p>The <code>backlog</code> argument to <code>listen</code> caps that queue, and the kernel also caps it at <code>net.core.somaxconn</code>. If the application accepts too slowly and the queue fills, new handshakes aren't completed and clients see delays or retransmits. That's why a single accept thread must never block on slow work.</p>
           <p>My server listens with a backlog of 512 and <code>SO_REUSEADDR</code>, so a restarted server can bind immediately while old connections are still closing. The master thread accepts with <code>accept4(SOCK_CLOEXEC)</code>, so client sockets can't leak into spawned programs.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s2">Prerequisite 4, section 2</a></p>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s3">Page 4, section 3</a></p>
       </article>
 
       <article class="qa" id="n2">
@@ -75,7 +75,7 @@
           <span class="box-label">Be careful</span>
           <p>Don't describe the project as "an epoll-based HTTP server". Epoll multiplexes the IPC pipes inside each execution worker; the network front end is blocking.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s7">Prerequisite 4, sections 7–8</a></p>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s10">Page 4, sections 10–11</a></p>
       </article>
 
       <article class="qa" id="n3">
@@ -88,7 +88,7 @@
           <p>With edge-triggered, if you read only part of the available data, you get no further event, and the connection stalls forever. So you must read or write until <code>EAGAIN</code> every time, and the descriptors must be non-blocking. With level-triggered, the classic mistake is leaving <code>EPOLLOUT</code> registered on a socket or pipe that's idle: it's always writable, so the loop spins at 100% CPU.</p>
           <p>My execution loop is level-triggered. It drains each response pipe until <code>EAGAIN</code> anyway, and registers <code>EPOLLOUT</code> on a request pipe only while bytes are waiting to be written, clearing it when the write completes. Registering the request pipes with an empty mask still reports <code>EPOLLERR</code> and <code>EPOLLHUP</code>, which is how the loop notices a fork server dying.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s7">Prerequisite 4, section 7</a></p>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s10">Page 4, section 10</a></p>
       </article>
 
       <article class="qa" id="n4">
@@ -100,7 +100,7 @@
           <p>It doesn't, unless the protocol says so. TCP delivers an ordered byte stream with no message boundaries: one 10 KB send can arrive as several reads, and two sends can arrive as one. The application needs framing: either a length first, like HTTP's <code>Content-Length</code> or a 4-byte integer, or a delimiter the payload can't contain. The reader loops, accumulating bytes until the frame is complete.</p>
           <p>My HTTP reader reads until it sees the blank line ending the headers, parses <code>Content-Length</code>, then keeps reading until it has exactly that many body bytes, rejecting headers over 16 KiB and bodies over 2 MiB. The same problem exists on pipes: requests to a fork server are length-prefixed, and responses end with a delimiter containing a random per-job nonce, because the output length isn't known in advance and a fixed marker could be forged by the program's output.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s4">Prerequisite 4, sections 4–5</a></p>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s6">Page 4, sections 6–7</a></p>
       </article>
 
       <article class="qa" id="n5">
@@ -112,7 +112,7 @@
           <p>Badly, but boundedly. The master thread sets a 5-second receive timeout, <code>SO_RCVTIMEO</code>, and reads the request itself. A silent client holds the master for 5 seconds, then gets a 408 and is closed, and everyone behind it waits those 5 seconds. Ten silent clients in a row could delay a real request by up to 50 seconds. A deliberate slowloris attack, which trickles one byte just before each timeout, is worse, because each read succeeds.</p>
           <p>The fixes, in order of effort: an overall per-request deadline rather than a per-read timeout; reading requests in an epoll loop so no single client blocks the accept path; limits per client IP; and in production, a reverse proxy such as nginx in front, which buffers whole requests before passing them on. The README lists this limitation.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s3">Prerequisite 4, section 3</a></p>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s5">Page 4, section 5</a></p>
       </article>
 
       <article class="qa" id="n6">
@@ -125,7 +125,7 @@
           <p>Two defences, and I use both: the server ignores SIGPIPE at start-up, and every socket write uses <code>send(..., MSG_NOSIGNAL)</code>, so the failure is just an <code>EPIPE</code> return code and the waiter thread closes the socket and releases its job reference. Writes are also looped, since <code>send</code> can write fewer bytes than asked, with a 10-second send timeout so a client that stops reading can't hold a waiter thread forever.</p>
           <p>What I don't do is detect the disconnect <em>while waiting</em>: a waiter sleeping on a condition variable isn't watching its socket. An epoll-based notifier would see <code>EPOLLRDHUP</code> and could cancel the wait.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s2">Prerequisite 4, section 2</a> · <a href="../explanations/06-part-1-network-ingestion.html#s5">Part 1, section 5</a></p>
+        <p class="review">Review: <a href="../explanations/04-network-and-event-loops.html#s3">Page 4, section 3</a> · <a href="../explanations/06-part-1-network-ingestion.html#s9">Part 1, section 9</a></p>
       </article>
     </section>
 
@@ -158,7 +158,7 @@
           <p><strong>WebSockets</strong> give a full-duplex channel, for interactive use such as collaborative editing, at the cost of more infrastructure.</p>
           <p>My server does long polling, one round: submit with <code>wait=true</code>, or <code>GET /api/tickets/&lt;id&gt;?wait=1</code>, and the response arrives when the verdict is published. For 500 clients on an 8.4-second job that was 501 requests, against about 2,100 for the original 2-second poll, estimated. If I wanted live progress, like "4,500 of 10,000 tests", I'd add SSE, since the server already records progress every 500 tests.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s8">Prerequisite 3, section 8</a></p>
+        <p class="review">Review: <a href="../explanations/03-threads-and-locks.html#s9">Page 3, section 9</a></p>
       </article>
 
       <article class="qa" id="n9">

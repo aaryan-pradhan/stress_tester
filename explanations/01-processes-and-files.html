@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Processes, files, fork and exec · Concurrent Code Evaluation Server</title>
+<title>Processes and Files · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
@@ -15,146 +15,208 @@
 <div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
 <div class="page">
   <header class="masthead">
-    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Prerequisite 1 · Processes</span></div>
-    <span class="stage-tag">Prerequisite 1</span>
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">1 · Processes and files</span></div>
+    <span class="stage-tag">Level 1 · Foundations 1 of 5</span>
     <h1 class="title">Processes, files, fork and exec</h1>
-    <p class="dek">What a running program is to the Linux kernel, how one program starts another, and how the parent finds out what happened. Every later page builds on these few system calls.</p>
+    <p class="dek">How a program asks the kernel for anything, what a file descriptor is, how one process becomes two, how a process becomes a different program, and what runs before <code>main()</code>. Every later page stands on these.</p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>nothing: this is the first page. You only need to know what a compiled C or C++ program is.</div>
+    <div class="recap"><span class="box-label">Uses</span>nothing but basic C. Read <a href="00-the-big-picture.html">page 0</a> first for the vocabulary.</div>
 
     <section id="s1">
-      <h2>1. Programs, processes and system calls</h2>
-      <p>A <em class="term">program</em> is a file on disk, such as <code>candidate.bin</code>. A <em class="term">process</em> is one running copy of a program: its memory, its CPU register values, and the resources the kernel lets it use. Run the same binary twice and you get two processes. The kernel names each with a <em class="term">PID</em> (process ID), a small positive integer.</p>
-      <p>A process can't touch hardware, other processes or files directly. It asks the kernel through a <em class="term">system call</em>, a controlled jump into kernel code: <code>read</code>, <code>write</code>, <code>fork</code>, <code>execve</code>, <code>wait4</code> and so on. System calls are much more expensive than ordinary function calls, because the CPU switches privilege mode and the kernel validates every argument. Counting system calls per test is a useful way to reason about speed.</p>
+      <h2>1. Kernel, user space and system calls</h2>
+      <p><span class="lec">OS Lec 4</span><span class="lec">OS Lec 5</span></p>
+      <div class="plain"><span class="box-label">Plain idea</span><p>Your program is a guest in a building run by the kernel. It can compute freely in its own room. For anything outside the room (a file, the network, another program, the clock) it must ring the front desk and ask. That ring is a <strong>system call</strong>.</p></div>
+      <p>The <em class="term">kernel</em> is the part of the operating system that runs with full hardware privileges. Ordinary programs run in <em class="term">user space</em>, where the CPU refuses privileged instructions. A <em class="term">system call</em> (syscall) is a controlled jump from user space into the kernel. The program puts a request number and arguments in registers and executes a special instruction. The kernel does the work and jumps back with a result.</p>
+      <p>C functions like <code>read</code>, <code>write</code>, <code>fork</code> and <code>socket</code> are thin wrappers around syscalls. By convention they return <code>-1</code> on failure and set the global <code>errno</code> to a code saying why (<code>EINTR</code>, <code>EAGAIN</code>, <code>ENOSPC</code>, …). Always check the return value.</p>
+      <p>A syscall costs far more than a normal function call, roughly a few hundred nanoseconds instead of a few. A design that makes fewer syscalls per test is faster. That's the whole story of Part 4.</p>
+      <div class="callout impl">
+        <span class="box-label">In the code · a syscall you'll see everywhere</span>
+        <p><code>getrandom(buf, 16, 0)</code> in <code>cc_uuid4</code> (<code>src/common.c</code>) asks the kernel for 16 random bytes to build a ticket. The kernel collects randomness from hardware events. A user program can't do that on its own.</p>
+      </div>
     </section>
 
     <section id="s2">
-      <h2>2. File descriptors</h2>
-      <p>When a process opens something it can read or write, the kernel returns a <em class="term">file descriptor</em> (fd): a small integer that indexes that process's table of open files. The "file" can be a disk file, a pipe, a network socket or an in-memory file. They all share the same <code>read(fd, buf, n)</code> and <code>write(fd, buf, n)</code> calls, which is why one event loop can later watch them all.</p>
-      <div class="tbl-wrap">
-      <table>
-        <thead><tr><th class="num">fd</th><th>Name</th><th>What C++ uses it for</th></tr></thead>
+      <h2>2. Program, process, and file descriptors</h2>
+      <p><span class="lec">OS Lec 3</span><span class="lec">OS Lec 9</span><span class="lec">OS Lec 10</span></p>
+      <p>A <em class="term">program</em> is a file on disk: compiled instructions. A <em class="term">process</em> is a program being run. It has its own memory, its own ID (the <em class="term">PID</em>), and a record in the kernel (the process control block, PCB) holding its state (ready, running, waiting). One program can be running as many processes at once. The fork server in Part 4 depends on exactly that.</p>
+      <p>When a process opens something it can read or write, the kernel returns a <em class="term">file descriptor</em> (fd). An fd is a small integer that indexes that process's table of open files. The "file" can be a disk file, a pipe, a network socket or an in-memory file. All of them use the same calls:</p>
+      <pre class="code"><code>ssize_t n = read(fd, buf, sizeof buf);   /* returns bytes read, 0 at end of file, -1 on error */
+ssize_t w = write(fd, buf, len);          /* returns bytes written, maybe fewer than len     */
+close(fd);                                /* gives the number back to the kernel             */</code></pre>
+      <p>That uniformity is why one loop can later watch pipes and sockets together. Three fds are open in every process from the start:</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>fd</th><th>Name</th><th>What C++ uses it for</th></tr></thead>
         <tbody>
-          <tr><td class="num">0</td><td>standard input (stdin)</td><td><code>std::cin</code>, <code>scanf</code></td></tr>
-          <tr><td class="num">1</td><td>standard output (stdout)</td><td><code>std::cout</code>, <code>printf</code></td></tr>
-          <tr><td class="num">2</td><td>standard error (stderr)</td><td><code>std::cerr</code></td></tr>
+          <tr><td>0</td><td>standard input (stdin)</td><td><code>std::cin</code>, <code>scanf</code></td></tr>
+          <tr><td>1</td><td>standard output (stdout)</td><td><code>std::cout</code>, <code>printf</code></td></tr>
+          <tr><td>2</td><td>standard error (stderr)</td><td><code>std::cerr</code></td></tr>
         </tbody>
-      </table>
-      </div>
-      <p>A program never knows what its fd 0 really is. A judge can therefore feed it a test by arranging for fd 0 to be a file or pipe that holds the test's bytes, and capture the answer by arranging for fd 1 to point somewhere it can read back.</p>
-      <p>Two properties matter later. <strong>Short reads and writes:</strong> <code>read</code> may return fewer bytes than asked for, so robust code loops until it has what it needs. <strong>End of file:</strong> <code>read</code> returns 0 only when no writer can ever send more, which is how <code>while (std::cin &gt;&gt; x)</code> knows to stop.</p>
+      </table></div>
+      <p>A program never knows what its fd 0 really is. A judge can feed it a test by making fd 0 a file that holds the test's bytes, and capture the answer by pointing fd 1 somewhere it can read back.</p>
+      <p>Two properties come up again and again:</p>
+      <ul>
+        <li><strong>Short reads and writes.</strong> <code>read</code> and <code>write</code> may move fewer bytes than asked. Robust code loops until everything is done. See <code>cc_write_file</code> in <code>src/common.c</code>, which loops <code>while (off &lt; len)</code>.</li>
+        <li><strong>End of file.</strong> <code>read</code> returns 0 only when nothing more can ever arrive. That's how <code>while (std::cin &gt;&gt; x)</code> knows to stop.</li>
+      </ul>
     </section>
 
     <section id="s3">
       <h2>3. fork: one process becomes two</h2>
-      <p><code>fork()</code> creates a <em class="term">child process</em> that is a near-exact copy of the caller (the <em class="term">parent</em>). It has the same memory contents, the same open file descriptors and the same position in the code. The call returns twice, once in each process, and the return value tells them apart:</p>
+      <p><span class="lec">OS Lec 5 · fork()</span></p>
+      <p><code>fork()</code> creates a <em class="term">child</em> process that is a near-exact copy of the caller (the <em class="term">parent</em>). It gets the same memory contents, the same open fds and the same position in the code. The call returns twice, once in each process, and the return value tells them apart:</p>
       <div class="eq">
         \[ \texttt{fork()} = \begin{cases} 0 &amp; \text{in the child} \\ \text{PID of the child} &amp; \text{in the parent} \\ -1 &amp; \text{on failure (no child created)} \end{cases} \]
-        <p class="note">Both processes continue from the line after <code>fork()</code>. The child's memory is a copy, so later changes in one process are invisible to the other.</p>
       </div>
-      <p>Copying all memory up front would be slow, so Linux uses <em class="term">copy-on-write</em>. Parent and child initially share the same physical pages, marked read-only. A page is copied only when one of them writes to it. A fork therefore costs roughly "copy the page tables", not "copy the whole program", which is why forking a small, already-loaded program is cheap.</p>
-      <div class="figure">
-        <svg viewBox="0 0 620 170" width="620" height="170" role="img" aria-label="Timeline: a parent process calls fork, then parent and child run side by side">
-          <line x1="20" y1="50" x2="600" y2="50" stroke="var(--accent)" stroke-width="2"/>
-          <text x="20" y="35" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--ink)">parent (PID 100)</text>
-          <circle cx="200" cy="50" r="6" fill="var(--accent)"/>
-          <text x="200" y="75" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--ink)" text-anchor="middle">fork()</text>
-          <path d="M200 56 C 230 120, 260 125, 300 125" stroke="var(--good)" stroke-width="2" fill="none"/>
-          <line x1="300" y1="125" x2="600" y2="125" stroke="var(--good)" stroke-width="2"/>
-          <text x="320" y="150" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--good)">child (PID 101): fork() returned 0</text>
-          <text x="320" y="35" font-family="IBM Plex Mono, monospace" font-size="12" fill="var(--accent)">parent: fork() returned 101</text>
-        </svg>
-        <figcaption>After fork, both processes run the same code; only the return value differs.</figcaption>
-      </div>
+      <pre class="code"><code>pid_t pid = fork();
+if (pid == 0) {          /* child: a copy of everything, running from here */
+    printf("I am the child\n");
+} else if (pid &gt; 0) {    /* parent: pid is the child's PID */
+    printf("I made child %d\n", pid);
+}</code></pre>
+      <p>After <code>fork</code> the two processes are independent. A change to a variable in one is invisible to the other, because each now has its own copy of memory. <em>Which</em> copy, and how cheaply, is the next section.</p>
     </section>
 
     <section id="s4">
-      <h2>4. exec: replace the program, keep the process</h2>
-      <p>The <code>exec</code> family (<code>execve</code>, <code>execlp</code>, ...) throws away the calling process's program and loads another one into it. The PID stays the same and <strong>open file descriptors stay open</strong> (unless marked close-on-exec, section 6). Memory and code are replaced, and caught signals go back to their default actions. Some process attributes survive, notably resource limits and pending timers (<a href="02-ipc-and-signals.html#s7">prerequisite 2, section 7</a>).</p>
-      <p>The classic way to run another program is therefore <em class="term">fork + exec</em>: fork a child, rearrange its file descriptors, then exec the target program in the child. <code>posix_spawn</code> packages the same steps into one call and is the safer choice inside a multi-threaded program, because a forked child of a threaded process may only call a small set of async-signal-safe functions before it execs.</p>
-      <div class="callout impl">
-        <span class="box-label">In the code · both styles appear</span>
-        <p>The original engine (<code>fuzzer.c</code>, now removed) did <strong>fork + exec for every program on every test</strong>: three execs per test. The new engine uses <code>posix_spawn</code> from its worker threads to start <code>g++</code> (<code>compile_one</code> in <code>src/engine.c</code>) and to start each test program <strong>once</strong> (<code>spawn_fsrv</code>). After that it only forks. <a href="09-part-4-fuzzing-engine.html">Part 4</a> shows why exec is the expensive step.</p>
-      </div>
+      <h2>4. Virtual memory, page tables and copy-on-write</h2>
+      <p><span class="lec">OS Lec 26 · Paging</span><span class="lec">OS Lec 28 · Virtual memory</span></p>
+      <div class="plain"><span class="box-label">Plain idea</span><p>Every process sees its own private, huge address space. A lookup table, the page table, translates those private addresses into real RAM. Two processes can have tables that point at the <em>same</em> RAM, which is how fork avoids copying.</p></div>
+      <p>Memory is managed in <em class="term">pages</em>, usually 4 KiB. Each process has a <em class="term">page table</em>: a map from its virtual page numbers to physical frames of RAM. Page tables belong to <strong>processes, not threads</strong>. All threads of one process share one page table, which is why threads share memory (page 3).</p>
+      <p>Copying all of a process's memory on every <code>fork</code> would be slow, so Linux uses <em class="term">copy-on-write</em> (COW):</p>
+      <ol>
+        <li><code>fork</code> copies the parent's <em>page table</em>, not its pages. Both tables point at the same frames, and every page is marked read-only.</li>
+        <li>When either process writes to a page, the CPU faults. The kernel copies that one page and gives the writer its own copy.</li>
+        <li>Pages nobody writes are never copied.</li>
+      </ol>
+      <p>So a fork costs roughly "copy the page table", and that grows with how much memory the parent has <em>mapped</em>. Forking a small test program that has just loaded is cheap. Forking a large, busy, multi-threaded server is not: its page table is big, and the copy takes the process's memory-map lock while other threads wait. Section 6 shows why the server itself never calls plain <code>fork</code>.</p>
     </section>
 
     <section id="s5">
-      <h2>5. dup2: pointing stdin and stdout somewhere else</h2>
-      <p><code>dup2(oldfd, newfd)</code> makes <code>newfd</code> refer to the same open file as <code>oldfd</code>, closing whatever <code>newfd</code> referred to before. This is how a child's stdin or stdout gets redirected before exec.</p>
-      <div class="worked">
-        <span class="box-label">Worked example · feed a test through stdin</span>
-        <p>The parent has a file descriptor 7 open on a file containing <code>3 4\n</code>. In the child it calls <code>dup2(7, 0)</code> and then <code>close(7)</code>. Now fd 0 is that file. When the program later runs <code>std::cin &gt;&gt; a &gt;&gt; b</code>, it reads <code>a = 3</code>, <code>b = 4</code>, and the next read returns end of file. The program never learns that its "keyboard" was a file.</p>
-      </div>
+      <h2>5. exec: become a different program</h2>
+      <p><span class="lec">OS Lec 5 · exec()</span></p>
+      <p>The <code>exec</code> family (<code>execve</code>, <code>execvp</code>, …) throws away the calling process's program and loads another into it. The PID stays the same. Open fds stay open unless marked close-on-exec (section 8). Memory and code are replaced, and caught signals go back to their default actions. Resource limits survive exec (page 2).</p>
+      <p>The classic way to run another program is therefore <strong>fork + exec</strong>: fork a child, rearrange its fds, then exec the target in the child.</p>
+      <p>exec is the expensive half. The new program must be mapped from disk, and a dynamically linked C++ program must then load and link <code>libc</code> and <code>libstdc++</code>, run their initialisers, and only then reach <code>main</code> (section 10). The original engine paid that three times per test. Part 4 removes it.</p>
     </section>
 
     <section id="s6">
-      <h2>6. Inherited descriptors and close-on-exec</h2>
-      <p>Because exec keeps descriptors open, a child can accidentally inherit descriptors meant for someone else, such as another job's pipe or a client's socket. That causes two classic bugs. Resources leak. Worse, a pipe never reports end of file, because a forgotten copy of its write end is still open in some unrelated process.</p>
-      <p>The fix is the <em class="term">close-on-exec</em> flag (<code>O_CLOEXEC</code>). A descriptor with this flag is closed automatically at exec. <code>dup2</code> clears the flag on the new descriptor, so the one you deliberately place at fd 0, 1, 3 or 4 survives and everything else vanishes.</p>
+      <h2>6. posix_spawn: fork + exec without copying the server</h2>
+      <p><code>posix_spawn</code> and <code>posix_spawnp</code> (the <code>p</code> version searches <code>PATH</code>) do fork + exec in one call. You describe the fd rearrangements in advance as <em>file actions</em>. On Linux, glibc implements it with <code>clone(CLONE_VM | CLONE_VFORK)</code>, which works like <code>vfork</code>:</p>
+      <ul>
+        <li>the child <em>borrows</em> the parent's memory instead of getting a copied page table;</li>
+        <li>the calling thread pauses until the child has called exec (or failed);</li>
+        <li>the child execs almost immediately, so the borrowed memory is released quickly.</li>
+      </ul>
+      <p>Two reasons a multi-threaded server should prefer it over plain <code>fork</code>:</p>
+      <ol>
+        <li><strong>Cost.</strong> No page-table copy, however big the server's memory has grown.</li>
+        <li><strong>Safety.</strong> <code>fork</code> copies only the calling thread. If another thread held a lock at that instant (say, inside <code>malloc</code>), the child gets a locked copy that nobody will ever unlock. POSIX therefore allows a forked child of a threaded process to call only a short list of async-signal-safe functions until it execs. <code>posix_spawn</code> does exactly that.</li>
+      </ol>
       <div class="callout impl">
-        <span class="box-label">In the code · every descriptor is created close-on-exec</span>
-        <p>Pipes use <code>pipe2(..., O_CLOEXEC)</code>, sockets use <code>SOCK_CLOEXEC</code>, memfds use <code>MFD_CLOEXEC</code>, and glibc opens POSIX message queues with close-on-exec. The only descriptors a test program inherits are the ones <code>posix_spawn</code> duplicates into place.</p>
-        <p>One subtle trap is handled by <code>lift_fd</code> in <code>src/engine.c</code>. The spawn duplicates the request pipe onto fd 3 and the response pipe onto fd 4. If the response pipe happened to <em>be</em> fd 3, the first duplication would overwrite it before the second one read it. Moving any pipe numbered 4 or below to fd 10 or above first rules that out.</p>
+        <span class="box-label">In the code · who spawns, who forks</span>
+        <p>The server (many threads) never calls plain <code>fork</code>. <code>compile_one</code> in <code>src/engine.c</code> starts <code>g++</code> with <code>posix_spawnp</code>, and <code>spawn_fsrv</code> starts each test program once with <code>posix_spawn</code>. The per-test <code>fork</code> happens inside the fork server, which is the user's own small single-threaded program that has just started. That fork is cheap and safe.</p>
+      </div>
+      <div class="callout impl">
+        <span class="box-label">Correction to the study notes</span>
+        <p>The notes say <code>posix_spawn</code> avoids copying page tables "so it's immune to how bloated RAM is". The direction is right, with two limits. The calling thread still waits until the child execs. And the new program pays its own full start-up cost. <code>posix_spawn</code> makes <em>starting</em> a program cheap for the parent. It doesn't make exec cheap. That's why tests still go through fork servers.</p>
       </div>
     </section>
 
     <section id="s7">
-      <h2>7. wait: how the parent learns what happened</h2>
-      <p>A finished child doesn't disappear. It stays in the process table as a <em class="term">zombie</em> holding its exit information until the parent collects it with <code>wait</code>, <code>waitpid</code> or <code>wait4</code>. Collecting it is called <em class="term">reaping</em>. <code>wait4</code> additionally returns a <em class="term">rusage</em> record with the child's CPU time and peak memory.</p>
-      <p>The information arrives packed into one integer, the <em class="term">wait status</em>. On Linux:</p>
-      <div class="eq">
-        \[ \text{status} = \begin{cases} c \times 256 &amp; \text{the child exited normally with code } c \\ s \;(+\,128 \text{ if a core dump was written}) &amp; \text{the child was killed by signal } s \end{cases} \]
-        <p class="note">Macros decode it: <code>WIFEXITED</code> and <code>WEXITSTATUS</code> for the first case, <code>WIFSIGNALED</code> and <code>WTERMSIG</code> for the second. A shell prints a killed program's result as \(128 + s\).</p>
-      </div>
+      <h2>7. dup2: pointing stdin and stdout somewhere else</h2>
+      <p><code>dup2(oldfd, newfd)</code> makes <code>newfd</code> refer to the same open file as <code>oldfd</code>. Whatever <code>newfd</code> was before is closed first. This is how a child's stdin or stdout gets redirected.</p>
       <div class="worked">
-        <span class="box-label">Worked example · three children, three statuses</span>
-        <p><strong>Returns 0 from main:</strong> \(c = 0\), status \(= 0 \times 256 = 0\). <code>WIFEXITED</code> is true, <code>WEXITSTATUS</code> is 0.</p>
-        <p><strong>Prints a correct answer, then returns 1:</strong> \(c = 1\), status \(= 256\). <code>WEXITSTATUS</code> is 1. A judge that only checks for signals would call this a pass.</p>
-        <p><strong>Reads far out of bounds:</strong> the kernel sends <code>SIGSEGV</code>, which is signal 11. The status is 11, or \(11 + 128 = 139\) with a core dump. In the container, <code>echo "1 2" | ./oob; echo $?</code> printed <strong>139</strong>, which is \(128 + 11\).</p>
+        <span class="box-label">Worked example · feeding a test through stdin</span>
+        <p>A parent has fd 7 open on a file containing <code>3 4\n</code>. In the child it calls <code>dup2(7, 0)</code>, then <code>close(7)</code>. Now fd 0 <em>is</em> that file. When the program runs <code>std::cin &gt;&gt; a &gt;&gt; b</code> it reads <code>a = 3</code>, <code>b = 4</code>, and the next read hits end of file. The program never learns that its "keyboard" was a file.</p>
       </div>
       <div class="callout impl">
-        <span class="box-label">In the code · the old engine checked only one of the two cases</span>
-        <p><code>fuzzer.c</code> tested <code>WIFSIGNALED</code> but never <code>WEXITSTATUS</code>. A program that printed the right output and returned 1 was reported <code>ACCEPTED</code> (regression case <code>correct-output-exit-code-1</code>). The new verdict module treats any non-zero exit code as a runtime error (<code>cc_run_outcome</code> in <code>src/verdict.c</code>).</p>
+        <span class="box-label">In the code</span>
+        <p>The fork server's child does <code>dup2(in, 0); dup2(out, 1); dup2(err, 2);</code> (<code>src/forkserver.c</code>). With <code>posix_spawn</code> the same thing is written as <code>posix_spawn_file_actions_adddup2</code> (<code>src/engine.c</code>).</p>
       </div>
     </section>
 
     <section id="s8">
-      <h2>8. Zombies in a long-running server</h2>
-      <p>A server that forks children and never reaps them accumulates zombies. Each one costs little, but they fill the process table and the per-user process limit.</p>
+      <h2>8. Inherited descriptors and close-on-exec</h2>
+      <p>Because exec keeps fds open, a child can accidentally inherit fds meant for someone else: another job's pipe, or a client's socket. Two classic bugs follow. Resources leak. Worse, a pipe never reports end of file, because a forgotten copy of its write end is still open in some unrelated process.</p>
+      <p>The fix is the <em class="term">close-on-exec</em> flag. An fd with it is closed automatically at exec. The flag must be set <em>atomically at creation</em>. Setting it one line later with <code>fcntl</code> leaves a gap in which another thread's spawn can inherit the fd.</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Creates</th><th>Atomic close-on-exec flag</th><th>Where</th></tr></thead>
+        <tbody>
+          <tr><td>listening socket</td><td><code>socket(..., SOCK_STREAM | SOCK_CLOEXEC, 0)</code></td><td><code>main</code>, <code>server.c</code></td></tr>
+          <tr><td>client connection</td><td><code>accept4(lfd, NULL, NULL, SOCK_CLOEXEC)</code></td><td>master loop</td></tr>
+          <tr><td>pipes</td><td><code>pipe2(p, O_CLOEXEC)</code></td><td><code>spawn_fsrv</code></td></tr>
+          <tr><td>files</td><td><code>open(..., O_CLOEXEC)</code></td><td><code>cc_write_file</code></td></tr>
+          <tr><td>in-memory files</td><td><code>memfd_create(..., MFD_CLOEXEC)</code></td><td>fork server</td></tr>
+          <tr><td>epoll instance</td><td><code>epoll_create1(EPOLL_CLOEXEC)</code></td><td><code>run_job</code></td></tr>
+        </tbody>
+      </table></div>
+      <p><code>dup2</code> clears the flag on the new fd. So the pipes a fork server is <em>meant</em> to have survive exec at fds 3 and 4, and everything else vanishes.</p>
       <div class="callout impl">
-        <span class="box-label">In the code · observed in the original engine</span>
-        <p>The old accept loop called <code>waitpid(-1, NULL, WNOHANG)</code> once per new connection, right after forking the handler. At that moment the new handler is still running, so each call reaps at most one <em>earlier</em> child. In the macOS audit run, 5 handler processes were still zombies after 25 tickets. The new engine reaps every process it starts. It waits on each <code>g++</code>, each fork server, and inside the fork server each per-test child (<code>wait4</code> in <code>src/forkserver.c</code>).</p>
+        <span class="box-label">In the code · the lift_fd trap</span>
+        <p>The spawn duplicates the request pipe onto fd 3 and the response pipe onto fd 4, in that order. If the response pipe happened to <em>be</em> fd 3, the first duplication would overwrite it before the second one read it. <code>lift_fd</code> in <code>src/engine.c</code> first moves any pipe fd numbered 4 or below up to 10 or above, which rules that out.</p>
       </div>
     </section>
 
     <section id="s9">
-      <h2>9. What runs between exec and main()</h2>
+      <h2>9. wait, exit statuses, zombies and orphans</h2>
+      <p><span class="lec">OS Lec 11 · Zombie &amp; orphan</span></p>
+      <p>A finished child doesn't vanish. It stays in the process table as a <em class="term">zombie</em>, holding its exit information, until the parent collects it with <code>wait</code>, <code>waitpid</code> or <code>wait4</code>. Collecting it is called <em class="term">reaping</em>. <code>wait4</code> also returns the child's CPU time and peak memory (a <code>struct rusage</code>).</p>
+      <p>The information arrives packed into one integer, the <em class="term">wait status</em>. On Linux:</p>
+      <div class="eq">
+        \[ \text{status} = \begin{cases} c \times 256 &amp; \text{the child exited normally with code } c \\ s \;(+\,128 \text{ if a core dump was written}) &amp; \text{the child was killed by signal } s \end{cases} \]
+        <p class="note">Macros decode it: <code>WIFEXITED</code> / <code>WEXITSTATUS</code> for the first case, <code>WIFSIGNALED</code> / <code>WTERMSIG</code> for the second. A shell prints a killed program's result as \(128 + s\).</p>
+      </div>
+      <div class="worked">
+        <span class="box-label">Worked example · three children, three statuses</span>
+        <p><strong>Returns 0 from main:</strong> status \(= 0 \times 256 = 0\). <code>WIFEXITED</code> true, <code>WEXITSTATUS</code> 0.</p>
+        <p><strong>Prints a correct answer, then returns 1:</strong> status \(= 256\). <code>WEXITSTATUS</code> is 1. A judge that only checks for signals calls this a pass.</p>
+        <p><strong>Reads far out of bounds:</strong> the kernel sends SIGSEGV, signal 11. Status 11. In the container, <code>echo "1 2" | ./oob; echo $?</code> printed 139, which is \(128 + 11\).</p>
+      </div>
+      <div class="callout fix">
+        <span class="box-label">Bug hit and fixed · the original engine checked only half</span>
+        <p><code>fuzzer.c</code> tested <code>WIFSIGNALED</code> but never <code>WEXITSTATUS</code>. A program that printed the right answer and returned 1 was reported ACCEPTED (regression case <code>correct-output-exit-code-1</code>). <code>cc_run_outcome</code> in <code>src/verdict.c</code> now treats any non-zero exit code as a runtime error.</p>
+      </div>
+      <p><strong>Zombies in a long-running server.</strong> Each unreaped child holds a process-table slot and its PID. A server that forgets to reap slowly fills the table. The old accept loop leaked exactly this way: 5 handler processes were still zombies after 25 tickets. The new code reaps every process it starts: each <code>g++</code>, each fork server, and inside the fork server each per-test child.</p>
+      <p><strong>Orphans.</strong> If a parent dies first, its children become <em class="term">orphans</em> and are adopted by <code>init</code> (PID 1). They keep running. For a judge that's dangerous: a crashed worker would leave fork servers running forever. Each fork server and each test child therefore calls <code>prctl(PR_SET_PDEATHSIG, SIGKILL)</code>, which tells the kernel to kill it the moment its parent dies. The shutdown path relies on the same thing (<code>signal_thread</code> in <code>server.c</code> just calls <code>_exit</code>).</p>
+    </section>
+
+    <section id="s10">
+      <h2>10. What runs between exec and main()</h2>
       <p>For a dynamically linked program (the default for <code>g++</code>), <code>main()</code> is far from the first code that runs after exec:</p>
       <ol>
-        <li>the kernel maps the binary and starts the <em class="term">dynamic loader</em> (<code>ld-linux</code>);</li>
+        <li>the kernel maps the binary and starts the dynamic loader (<code>ld-linux</code>);</li>
         <li>the loader maps shared libraries (<code>libc</code>, <code>libstdc++</code>) and resolves symbols;</li>
-        <li>each library's <em class="term">constructor</em> functions run. These are marked in C with <code>__attribute__((constructor))</code>;</li>
-        <li>the program's own C++ static initialisers run: global objects and globals with non-constant initialisers;</li>
+        <li>each library's <strong>constructor</strong> functions run. In C these are marked <code>__attribute__((constructor))</code>;</li>
+        <li>the program's own C++ static initialisers run: global objects, and globals with non-constant initial values;</li>
         <li><code>main()</code> is called.</li>
       </ol>
-      <p>The environment variable <em class="term"><code>LD_PRELOAD</code></em> tells the loader to load an extra library first, and step 3 runs its constructors too. So a preloaded library gets control inside the target program before any of the program's own code has run, without recompiling the program.</p>
+      <p>The environment variable <code>LD_PRELOAD=/path/lib.so</code> tells the loader to load an extra library first, and step 3 runs <em>its</em> constructors too. So a preloaded library gets control inside the target program before any of the program's own code has run, without recompiling the program.</p>
       <div class="callout impl">
-        <span class="box-label">In the code · the basis of the fork server</span>
-        <p><code>lib/libccfs.so</code> is preloaded into the generator, oracle and candidate. Its constructor, <code>cc_forkserver_init</code> in <code>src/forkserver.c</code>, forks once per test. Each child simply <em>returns</em> from the constructor and continues with steps 4 and 5, so every test gets freshly initialised globals. <a href="09-part-4-fuzzing-engine.html">Part 4</a> walks through it line by line.</p>
+        <span class="box-label">In the code · the foundation of the fork server</span>
+        <p><code>lib/libccfs.so</code> (built from <code>src/forkserver.c</code>) is preloaded into the generator, oracle and candidate. Its constructor <code>cc_forkserver_init</code> loops forever: it waits for a test, forks, and the child simply <em>returns</em> from the constructor. The loader then carries on with steps 4 and 5 in that child, so every test gets fresh globals and a fresh <code>main()</code>. Steps 1–3 happened once. <a href="09-part-4-fuzzing-engine.html#s3">Part 4, section 3</a> goes through it line by line.</p>
       </div>
       <div class="callout impl">
-        <span class="box-label">Be careful · what "undefined behaviour" means for a judge</span>
-        <p>A regression case was first written as a null-pointer write, expected to crash. Under <code>g++ -O2</code> it didn't: the disassembly showed the compiler had deleted the write, because writing through a null pointer is undefined behaviour, which the optimiser may assume never happens. The program exited 0 with no output, and the judge correctly reported <code>WRONG_ANSWER</code>. The same source crashed with SIGSEGV under clang on macOS. Crash-or-not for invalid code depends on the compiler, so the case was replaced with an out-of-bounds read the optimiser can't remove.</p>
+        <span class="box-label">Be careful · undefined behaviour and judges</span>
+        <p>A regression case was first written as a null-pointer write, expected to crash. Under <code>g++ -O2</code> it didn't: the compiler had deleted the write, because writing through a null pointer is undefined behaviour and the optimiser may assume it never happens. The program exited 0. The same source crashed under clang on macOS. Whether invalid code crashes depends on the compiler, so the case was replaced with an out-of-bounds read the optimiser can't remove.</p>
       </div>
     </section>
 
-    <div class="recap"><span class="box-label">Carried forward</span>process and PID · system call cost · file descriptors 0/1/2 and end of file · fork with copy-on-write · exec keeps descriptors · posix_spawn · dup2 redirection · O_CLOEXEC and the lift_fd trap · wait status encoding (\(c \times 256\) or signal \(s\); shell shows \(128+s\)) · reaping and zombies · loader, constructors, static initialisers, LD_PRELOAD.</div>
+    <section id="check">
+      <h2>Check yourself</h2>
+      <details class="q"><summary>fork returns twice. What does each process see, and how does code tell them apart?</summary><p>The child sees 0 and the parent sees the child's PID (-1 if fork failed). Code branches on the return value.</p></details>
+      <details class="q"><summary>Why is forking a small, freshly started program cheap, but forking a big busy server expensive?</summary><p>fork copies the page table, not the pages (copy-on-write). A small program has a small page table. A big server has a big one, and copying it stalls the server's other threads on the memory-map lock.</p></details>
+      <details class="q"><summary>Why must O_CLOEXEC be set at creation time rather than with fcntl right afterwards?</summary><p>Between the two calls another thread can spawn a child, and that child inherits the fd. Only an atomic flag leaves no window.</p></details>
+      <details class="q"><summary>A test program prints the right answer and returns 1. What's its wait status, and what verdict should a judge give?</summary><p>Status 256: WIFEXITED true, WEXITSTATUS 1. A runtime error. The old engine said ACCEPTED because it only checked for signals.</p></details>
+      <details class="q"><summary>What's the difference between a zombie and an orphan, and which mechanism in this project handles each?</summary><p>A zombie has finished but hasn't been reaped. Every spawned process is reaped with waitpid or wait4. An orphan is still running after its parent died. PR_SET_PDEATHSIG kills fork servers and test children when their parent dies.</p></details>
+      <details class="q"><summary>Which code runs first after exec: an LD_PRELOAD constructor, or the program's global object constructors?</summary><p>The preloaded library's constructor. Library constructors (step 3) run before the program's own static initialisers (step 4) and main (step 5).</p></details>
+    </section>
+
+    <div class="recap"><span class="box-label">Carried forward</span>syscalls return -1 and set errno · fds 0/1/2, short reads, end of file · fork returns twice · page tables per process, copy-on-write · exec is the expensive half · posix_spawn = vfork-style spawn, safe in threaded programs · dup2 redirection · atomic O_CLOEXEC and the lift_fd trap · wait status encoding · zombies (reap) vs orphans (PDEATHSIG) · loader → constructors → static init → main, and LD_PRELOAD.</div>
   </main>
   <div class="pager">
-    <a href="index.html"><span class="lbl">Back</span>← Contents</a>
-    <a class="next" href="02-ipc-and-signals.html"><span class="lbl">Next</span>Prerequisite 2 · IPC and signals →</a>
+    <a href="00-the-big-picture.html"><span class="lbl">Back</span>← 0 · The big picture</a>
+    <a class="next" href="02-ipc-and-signals.html"><span class="lbl">Next</span>2 · Pipes, queues and signals →</a>
   </div>
 </div>
 </body>

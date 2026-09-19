@@ -123,7 +123,7 @@
           <p><strong>Action.</strong> Neither survived. A stress tester can't prevent all false negatives: a bug that shows up on a fraction \(p\) of inputs survives \(n\) random tests with probability \((1-p)^n\), and a wrong reference solution hides bugs completely. And nothing guaranteed latency; I had measurements, not bounds. So I replaced both with what I'd measured: correct verdicts on 25 of 25 regression cases versus 15 for the old engine, and 10,000 tests in 4.4 seconds versus 9.0.</p>
           <p><strong>Result.</strong> The bullets are less dramatic and much easier to defend, and each number now has a file behind it. I'd rather an interviewer push on a precise claim than catch an absolute one.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/05-stress-testing.html#s6">Prerequisite 5, section 6</a></p>
+        <p class="review">Review: <a href="../explanations/05-stress-testing.html#s6">Page 5, section 6</a></p>
       </article>
 
       <article class="qa" id="b6">
@@ -136,7 +136,7 @@
           <p><strong>Action.</strong> For Linux, I set up a lightweight VM with Colima and Docker and built everything inside a Debian container. The same image builds the code, runs the unit tests, and runs the old and new engines side by side, so the comparison is like for like. For the LLM, I added a stub mode that returns a fixed oracle and generator after a configurable delay. That let me test the whole pipeline, and measure isolation: 24 simulated 5-second LLM calls in flight changed a supplied-oracle job's time by about 1%.</p>
           <p><strong>Result.</strong> Everything except the live LLM call is tested end to end. I document that gap everywhere the LLM comes up, rather than letting "tested with a stub" quietly become "tested".</p>
         </div>
-        <p class="review">Review: <a href="../explanations/08-part-3-worker-pools.html#s4">Part 3, section 4</a></p>
+        <p class="review">Review: <a href="../explanations/08-part-3-worker-pools.html#s6">Part 3, section 6</a></p>
       </article>
 
       <article class="qa" id="b7">

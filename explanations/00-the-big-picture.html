@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>The Big Picture · Concurrent Code Evaluation Server</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="style.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<script defer src="render.js"></script>
+</head>
+<body>
+<div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
+<div class="page">
+  <header class="masthead">
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">0 · The big picture</span></div>
+    <span class="stage-tag">Level 0 · Start here</span>
+    <h1 class="title">The big picture</h1>
+    <p class="dek">What the server does, why anyone would want it, and one submission followed from the browser to the verdict. No operating-system knowledge needed yet. Every idea named here gets its own careful explanation later.</p>
+  </header>
+  <main>
+
+    <section id="s1">
+      <h2>1. The problem this project solves</h2>
+      <p>In competitive programming you write a fast solution to a problem, submit it, and a judge runs it on hidden tests. When it fails with "Wrong Answer on test 37" you usually can't see test 37. So you have to guess what input breaks your code.</p>
+      <p>The classic fix is <em class="term">stress testing</em>. You write three small programs:</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Program</th><th>What it does</th><th>Example for "sum of an array"</th></tr></thead>
+        <tbody>
+          <tr><td><strong>candidate</strong></td><td>your fast solution, the one you suspect</td><td>a clever prefix-sum trick</td></tr>
+          <tr><td><strong>oracle</strong></td><td>a slow but obviously correct solution (brute force)</td><td>a plain loop adding every element</td></tr>
+          <tr><td><strong>generator</strong></td><td>prints one random, valid test input</td><td>picks \(n \le 10\) and \(n\) random numbers</td></tr>
+        </tbody>
+      </table></div>
+      <p>Then you loop: generate an input, feed it to both solutions, compare the answers. The first input where they disagree is a small, concrete test that breaks your code. That's exactly what you needed.</p>
+      <div class="plain">
+        <span class="box-label">In one sentence</span>
+        <p>This project is a server that does that loop for you, thousands of times per second, safely, for many users at once. It can also ask an AI (an LLM) to write the oracle and generator if you only give it the problem statement.</p>
+      </div>
+      <p>Doing it well is harder than it sounds, and those difficulties are what this course is about:</p>
+      <ul>
+        <li>Your code might crash, loop forever, eat all memory or print gigabytes. The server must survive all of that and say which one happened.</li>
+        <li>Starting a program 30,000 times (3 programs × 10,000 tests) is slow. The server uses a trick called a <em>fork server</em> to start each program only once.</li>
+        <li>Many users submit at once, and waiting for an AI takes seconds. The server keeps slow work from blocking fast work, and never lets one user freeze everyone.</li>
+        <li>Answers like <code>"3\n"</code> and <code>"3"</code> are the same answer. The server compares <em>words</em>, not bytes.</li>
+      </ul>
+    </section>
+
+    <section id="s2">
+      <h2>2. One submission, told as a story</h2>
+      <p>Think of the server as a restaurant. The words in <strong>bold</strong> are the real names you'll meet in the code.</p>
+      <ol>
+        <li><strong>The customer arrives.</strong> Your browser opens a network connection and sends an HTTP request: <code>POST /api/submit</code> with your code as JSON. One thread, the <strong>master thread</strong>, is the receptionist. It accepts the connection and reads the request.</li>
+        <li><strong>The receptionist checks the order.</strong> Is the code there? Is the time limit sane (50 ms to 10 s)? Bad orders are refused on the spot with an HTTP 400 error.</li>
+        <li><strong>You get a receipt number.</strong> The server creates a random, unguessable <strong>ticket</strong>, for example <code>f47ac10b-58cc-4372-a567-0e02b2c3d479</code>. Your code is saved into a folder named after it: <code>/tmp/ccserver/&lt;ticket&gt;/</code>.</li>
+        <li><strong>The order goes on the board.</strong> The job is written into the <strong>job table</strong>, an in-memory dictionary from ticket to status (<code>QUEUED</code>). A small note naming the ticket goes into a <strong>queue</strong>, the kitchen's order rail.</li>
+        <li><strong>Two kitchens.</strong> If you didn't provide an oracle and generator, the note goes to the <strong>AI queue</strong>. One of 32 <strong>AI threads</strong> asks the LLM to write them, then forwards the note to the <strong>execution queue</strong>. If you did provide them, the note skips straight to the execution queue.</li>
+        <li><strong>A waiter stays with you.</strong> The receptionist doesn't wait for your food. It hands your connection to a fresh <strong>waiter thread</strong> and goes back to the door. The waiter sleeps, using no CPU, until your verdict exists.</li>
+        <li><strong>The chef cooks.</strong> An <strong>execution thread</strong> takes the note. It compiles your three programs with <code>g++</code> and starts each one exactly once as a <strong>fork server</strong>. Then it runs up to 100,000 tests through an <strong>epoll event loop</strong>: seed → generator → input → oracle and candidate → compare.</li>
+        <li><strong>The verdict.</strong> At the first failing test, or after all tests pass, the chef writes the result into the job table and rings a bell: a <strong>condition-variable broadcast</strong>. Your waiter wakes up, sends you the JSON verdict, and closes the connection.</li>
+      </ol>
+      <div class="figure">
+        <svg viewBox="0 0 660 330" width="660" height="330" role="img" aria-label="Flow of one submission through master thread, queues, pools and back to the waiter">
+          <g font-family="IBM Plex Mono, monospace" font-size="11">
+          <rect x="10" y="20" width="100" height="44" rx="6" fill="var(--paper)" stroke="var(--ink-soft)"/>
+          <text x="60" y="46" fill="var(--ink)" text-anchor="middle">browser</text>
+          <rect x="150" y="20" width="140" height="44" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/>
+          <text x="220" y="39" fill="var(--accent)" text-anchor="middle">master thread</text>
+          <text x="220" y="54" fill="var(--ink-soft)" text-anchor="middle" font-size="10">accept · read · check</text>
+          <rect x="330" y="20" width="130" height="44" rx="6" fill="var(--accent-soft)" stroke="var(--accent)"/>
+          <text x="395" y="39" fill="var(--accent)" text-anchor="middle">job table</text>
+          <text x="395" y="54" fill="var(--ink-soft)" text-anchor="middle" font-size="10">ticket → status</text>
+          <line x1="110" y1="42" x2="150" y2="42" stroke="var(--ink-soft)" stroke-width="1.5"/>
+          <line x1="290" y1="42" x2="330" y2="42" stroke="var(--ink-soft)" stroke-width="1.5"/>
+          <rect x="150" y="110" width="140" height="40" rx="6" fill="var(--spec-soft)" stroke="var(--spec)"/>
+          <text x="220" y="134" fill="var(--spec)" text-anchor="middle">AI queue</text>
+          <rect x="330" y="110" width="140" height="40" rx="6" fill="var(--spec-soft)" stroke="var(--spec)"/>
+          <text x="400" y="134" fill="var(--spec)" text-anchor="middle">execution queue</text>
+          <line x1="220" y1="64" x2="220" y2="110" stroke="var(--ink-soft)" stroke-width="1.5"/>
+          <text x="226" y="92" fill="var(--ink-soft)" font-size="10">no oracle</text>
+          <path d="M 270 64 Q 330 90 380 110" fill="none" stroke="var(--ink-soft)" stroke-width="1.5"/>
+          <text x="318" y="86" fill="var(--ink-soft)" font-size="10">oracle given</text>
+          <rect x="150" y="190" width="140" height="44" rx="6" fill="var(--paper)" stroke="var(--ink-soft)"/>
+          <text x="220" y="209" fill="var(--ink)" text-anchor="middle">32 AI threads</text>
+          <text x="220" y="224" fill="var(--ink-soft)" text-anchor="middle" font-size="10">ask the LLM</text>
+          <rect x="330" y="190" width="140" height="44" rx="6" fill="var(--paper)" stroke="var(--ink-soft)"/>
+          <text x="400" y="209" fill="var(--ink)" text-anchor="middle">execution threads</text>
+          <text x="400" y="224" fill="var(--ink-soft)" text-anchor="middle" font-size="10">compile · fork servers · epoll</text>
+          <line x1="220" y1="150" x2="220" y2="190" stroke="var(--ink-soft)" stroke-width="1.5"/>
+          <line x1="400" y1="150" x2="400" y2="190" stroke="var(--ink-soft)" stroke-width="1.5"/>
+          <path d="M 290 205 Q 315 170 340 150" fill="none" stroke="var(--ink-soft)" stroke-width="1.5"/>
+          <text x="282" y="172" fill="var(--ink-soft)" font-size="10">forward</text>
+          <rect x="500" y="190" width="150" height="44" rx="6" fill="var(--paper)" stroke="var(--ink-soft)"/>
+          <text x="575" y="209" fill="var(--ink)" text-anchor="middle">3 fork servers</text>
+          <text x="575" y="224" fill="var(--ink-soft)" text-anchor="middle" font-size="10">gen · oracle · candidate</text>
+          <line x1="470" y1="212" x2="500" y2="212" stroke="var(--ink-soft)" stroke-width="1.5"/>
+          <rect x="10" y="270" width="140" height="44" rx="6" fill="var(--good-soft)" stroke="var(--good)"/>
+          <text x="80" y="289" fill="var(--good)" text-anchor="middle">waiter thread</text>
+          <text x="80" y="304" fill="var(--ink-soft)" text-anchor="middle" font-size="10">sleeps on the ticket</text>
+          <line x1="175" y1="64" x2="100" y2="270" stroke="var(--good)" stroke-width="1.5" stroke-dasharray="4 3"/>
+          <text x="92" y="170" fill="var(--good)" font-size="10">hands over</text>
+          <text x="92" y="182" fill="var(--good)" font-size="10">the connection</text>
+          <path d="M 400 234 Q 400 292 150 292" fill="none" stroke="var(--warn)" stroke-width="1.5"/>
+          <text x="250" y="284" fill="var(--warn)" font-size="10">verdict + broadcast</text>
+          <line x1="40" y1="270" x2="40" y2="64" stroke="var(--good)" stroke-width="1.5"/>
+          <text x="46" y="250" fill="var(--good)" font-size="10">JSON reply</text>
+          </g>
+        </svg>
+        <figcaption>One process, several kinds of thread, two queues, and three helper processes per running job.</figcaption>
+      </div>
+    </section>
+
+    <section id="s3">
+      <h2>3. The five layers</h2>
+      <p>The architecture brief splits the server into five layers, and this course follows the same split. Each Level 2 page takes one layer.</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Layer</th><th>Job in one line</th><th>Files</th><th>Page</th></tr></thead>
+        <tbody>
+          <tr><td>1 · Network and ingestion</td><td>accept a request, check it, give it a ticket, hand the client to a waiter</td><td><code>server.c</code>, <code>http.c</code>, <code>common.c</code></td><td><a href="06-part-1-network-ingestion.html">Part 1</a></td></tr>
+          <tr><td>2 · State and queues</td><td>remember every job's status safely across threads; pass work between pools</td><td><code>jobtable.c</code>, <code>common.c</code></td><td><a href="07-part-2-state-and-queues.html">Part 2</a></td></tr>
+          <tr><td>3 · Worker pools</td><td>32 threads that wait on the LLM; cores ÷ 2 threads that do CPU work</td><td><code>ai.c</code>, <code>engine.c</code></td><td><a href="08-part-3-worker-pools.html">Part 3</a></td></tr>
+          <tr><td>4 · Fuzzing engine</td><td>compile, start fork servers, stream tests through six pipes with epoll</td><td><code>engine.c</code>, <code>forkserver.c</code></td><td><a href="09-part-4-fuzzing-engine.html">Part 4</a></td></tr>
+          <tr><td>5 · Verification and verdicts</td><td>capture outputs, compare tokens, classify crashes, wake the waiters</td><td><code>verdict.c</code>, <code>compare.c</code>, <code>jobtable.c</code></td><td><a href="10-part-5-verdicts.html">Part 5</a></td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="s4">
+      <h2>4. Map of the repository</h2>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Path</th><th>What's in it</th></tr></thead>
+        <tbody>
+          <tr><td><code>src/server.c</code></td><td><code>main()</code>: start-up, the master accept loop, routing, the submit and ticket handlers, waiter threads</td></tr>
+          <tr><td><code>src/http.c</code></td><td>reads one HTTP request safely; writes a response</td></tr>
+          <tr><td><code>src/common.c</code></td><td>UUID tickets, seeds, file helpers, opening the message queues, logging</td></tr>
+          <tr><td><code>src/jobtable.c</code></td><td>the job table: hash map, read-write lock, one mutex and condition variable per job, eviction</td></tr>
+          <tr><td><code>src/ai.c</code></td><td>the AI thread pool: calls the Gemini API with retries, extracts the oracle and generator</td></tr>
+          <tr><td><code>src/engine.c</code></td><td>the execution thread pool: compile, start fork servers, the epoll test loop, the result JSON</td></tr>
+          <tr><td><code>src/forkserver.c</code></td><td>built as <code>lib/libccfs.so</code> and injected into every test program to turn it into a fork server</td></tr>
+          <tr><td><code>src/verdict.c</code>, <code>src/compare.c</code></td><td>classify one run (crash, timeout, memory, output); compare two outputs token by token</td></tr>
+          <tr><td><code>include/*.h</code></td><td>shared types; <code>fsproto.h</code> documents the fork-server protocol</td></tr>
+          <tr><td><code>tests/unit/</code>, <code>tests/regression/</code></td><td>C unit tests; 25 end-to-end cases each with a known correct verdict</td></tr>
+          <tr><td><code>bench/</code></td><td>benchmark scripts, the original engine for comparison, and raw results</td></tr>
+          <tr><td><code>public/index.html</code></td><td>the web page served at <code>/</code></td></tr>
+          <tr><td><code>explanations/</code>, <code>test/</code></td><td>this course, and an interview Q&amp;A bank</td></tr>
+        </tbody>
+      </table></div>
+      <div class="callout impl">
+        <span class="box-label">Be careful · Linux only</span>
+        <p>The server uses Linux-only system calls (<code>epoll</code>, <code>memfd_create</code>, <code>pidfd_open</code>, <code>accept4</code>, <code>F_SETPIPE_SZ</code>). On a Mac it runs inside Docker. The README has the commands.</p>
+      </div>
+    </section>
+
+    <section id="s5">
+      <h2>5. The words, defined once</h2>
+      <p>These are the project's own terms. When a later page uses one, it means exactly this. The same list lives in <code>CONTEXT.md</code> at the repository root.</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Term</th><th>Meaning</th><th>Don't confuse with</th></tr></thead>
+        <tbody>
+          <tr><td><strong>submission</strong></td><td>one <code>POST /api/submit</code> request</td><td>—</td></tr>
+          <tr><td><strong>ticket</strong></td><td>the random 36-character UUID naming one submission; also its directory name and job-table key</td><td>"job ID" (a ticket is not a counter)</td></tr>
+          <tr><td><strong>job</strong></td><td>the server's record of one ticket: its state, progress and final result</td><td><strong>task</strong></td></tr>
+          <tr><td><strong>task</strong></td><td>the fixed 80-byte message (<code>cc_task_t</code>) that travels through a queue: ticket, limits, seed. Never the code itself</td><td><strong>job</strong></td></tr>
+          <tr><td><strong>candidate</strong></td><td>the user's solution under test</td><td>"user code", same thing</td></tr>
+          <tr><td><strong>oracle</strong></td><td>the trusted brute-force solution; its output is the expected answer</td><td>"brute", same thing</td></tr>
+          <tr><td><strong>generator</strong></td><td>a program that reads one seed and prints one test input</td><td>—</td></tr>
+          <tr><td><strong>reference</strong></td><td>oracle + generator together</td><td>—</td></tr>
+          <tr><td><strong>test</strong></td><td>one round: one seed → one input → one run of oracle and candidate → one comparison</td><td>—</td></tr>
+          <tr><td><strong>seed</strong></td><td>a 64-bit number that fully decides a generated input; the job seed plus the test number give each test's seed</td><td>—</td></tr>
+          <tr><td><strong>fork server</strong></td><td>a test program started once that then creates a fresh copy of itself for each test</td><td>"server" alone means <code>ccserver</code></td></tr>
+          <tr><td><strong>nonce</strong></td><td>16 random hex digits per job, used in end-of-output markers so a program can't forge them</td><td>—</td></tr>
+          <tr><td><strong>verdict</strong></td><td>the final state of a job: <code>ACCEPTED</code>, <code>WRONG_ANSWER</code>, <code>TIME_LIMIT</code>, …</td><td>intermediate states like <code>RUNNING</code></td></tr>
+          <tr><td><strong>REFERENCE_ERROR</strong></td><td>the oracle or generator failed, so nothing is known about the candidate</td><td>a candidate failure</td></tr>
+          <tr><td><strong>waiter</strong></td><td>a thread that holds one client's connection and sleeps until that ticket's verdict exists</td><td><strong>worker</strong></td></tr>
+          <tr><td><strong>worker</strong></td><td>an AI or execution thread that takes tasks from a queue and does the work</td><td><strong>waiter</strong></td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="s6">
+      <h2>6. How to use this course</h2>
+      <ul>
+        <li><strong>Level 1</strong> (pages 1–5) builds every operating-system, concurrency, networking and testing idea from scratch. Each section shows a green chip like <span class="lec">OS Lec 17</span> naming the CodeHelp OS lecture (in <code>core-cs/OS-Notes-Code-Help</code>) that covers the textbook version. Read the lecture first if the idea is brand new to you.</li>
+        <li><strong>Level 2</strong> (Parts 1–5) walks the real code, function by function, using only ideas from Level 1.</li>
+        <li><strong>Level 3</strong> collects the measured results, and lists every place where the study notes (<code>Software cv 1st project.pdf</code>) say something the code doesn't do.</li>
+        <li>Every page ends with <strong>Check yourself</strong> questions. Answer them out loud before opening the answer. That's the interview skill.</li>
+      </ul>
+      <div class="legend" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin:16px 0 8px;">
+        <div class="plain" style="margin:0"><span class="box-label">Plain idea</span><p>The intuition, in everyday words, before the precise version.</p></div>
+        <div class="callout impl" style="margin:0"><span class="box-label">In the code / Be careful</span><p>What <code>src/</code> actually does, and claims that would be wrong.</p></div>
+        <div class="callout fix" style="margin:0"><span class="box-label">Bug hit and fixed</span><p>Real problems met while building and measuring.</p></div>
+        <div class="callout result" style="margin:0"><span class="box-label">Result</span><p>Measured numbers, from <code>bench/results/</code> or the tests.</p></div>
+        <div class="worked" style="margin:0"><span class="box-label">Worked example</span><p>A mechanism run by hand on small numbers.</p></div>
+      </div>
+    </section>
+
+    <section id="check">
+      <h2>Check yourself</h2>
+      <details class="q"><summary>Why does stress testing need an oracle at all? Why not just check that the candidate doesn't crash?</summary><p>Most wrong solutions don't crash. They print a wrong number. Only a second, trusted computation of the answer can reveal that. The oracle is that trusted computation.</p></details>
+      <details class="q"><summary>What travels through the queues: the code, or something else?</summary><p>Only an 80-byte task: the ticket, limits and seed. The code is on disk in the ticket's directory. The worker finds it by ticket.</p></details>
+      <details class="q"><summary>Why doesn't the master thread wait for the verdict itself?</summary><p>A verdict can take seconds or minutes. While it waited, no other client could connect. It hands the connection to a waiter thread and goes straight back to accepting.</p></details>
+      <details class="q"><summary>What's the difference between a waiter and a worker?</summary><p>A waiter holds one client's connection and sleeps until the verdict exists. It does no work. A worker takes tasks from a queue and does the work: calling the LLM, or compiling and testing.</p></details>
+    </section>
+  </main>
+  <div class="pager">
+    <a href="index.html"><span class="lbl">Back</span>← Contents</a>
+    <a class="next" href="01-processes-and-files.html"><span class="lbl">Next</span>1 · Processes and files →</a>
+  </div>
+</div>
+</body>
+</html>

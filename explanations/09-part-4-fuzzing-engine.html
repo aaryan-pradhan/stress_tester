@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Part 4: The fuzzing engine · Concurrent Code Evaluation Server</title>
+<title>Part 4: The Fuzzing Engine · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
@@ -16,92 +16,108 @@
 <div class="page">
   <header class="masthead">
     <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Part 4 · Fuzzing engine</span></div>
-    <span class="stage-tag">Part 4</span>
-    <h1 class="title">The fuzzing engine: fork servers, six pipes and one epoll loop</h1>
-    <p class="dek">Everything an execution thread does with one job: compile three programs, start each exactly once as a fork server, then stream thousands of tests through them with a single-threaded event loop. This is where the per-test speed comes from.</p>
+    <span class="stage-tag">Level 2 · Part 4 of 5</span>
+    <h1 class="title">The fuzzing engine</h1>
+    <p class="dek">What one execution thread does with one job: compile three programs, start each exactly once as a fork server, then stream thousands of tests through six non-blocking pipes with a single-threaded epoll loop. This is where the ≈2× per-test speed-up comes from.</p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>fork, exec, dup2, close-on-exec, wait status, LD_PRELOAD and constructors from <a href="01-processes-and-files.html#s3">page 1, sections 3–9</a> · pipes, memfd, sendfile, rlimits, ITIMER_PROF, pidfd from <a href="02-ipc-and-signals.html#s1">page 2</a> · posix_spawn in threaded programs from <a href="03-threads-and-locks.html#s9">page 3, section 9</a> · framing, nonces, non-blocking I/O and epoll from <a href="04-network-and-event-loops.html#s5">page 4, sections 5–8</a> · seeds and distinct inputs from <a href="05-stress-testing.html#s4">prerequisite 5, section 4</a> · the execution pool from <a href="08-part-3-worker-pools.html#s3">Part 3</a>.</div>
+    <div class="recap"><span class="box-label">Uses</span>posix_spawn, dup2, close-on-exec, wait statuses and LD_PRELOAD from <a href="01-processes-and-files.html#s6">page 1, sections 6–10</a> · pipes, memfd, rlimits, timers and pidfd from <a href="02-ipc-and-signals.html#s1">page 2</a> · framing, non-blocking fds and epoll from <a href="04-network-and-event-loops.html#s7">page 4, sections 7–11</a> · seeds from <a href="05-stress-testing.html#s4">page 5, section 4</a>.</div>
 
     <section id="s0">
       <div class="spec-quote">
-        <span class="box-label">Architecture brief · Core Fuzzing Engine (Inside Execution Workers)</span>
-        <blockquote>"GCC/G++ Compiler Invoker: Compiles the three required C++ binaries (Candidate, Oracle, Generator) sequentially. Persistent Child Process Spawner: Forks and executes the three binaries once. Expanded Non-Blocking IPC Pipe Network: 5 unidirectional pipes connecting the processes, using expanded kernel buffers. Single-Threaded epoll Event Loop: The non-blocking loop that streams I/O between the Generator, Oracle, and Candidate for 10,000+ iterations."</blockquote>
+        <span class="box-label">Architecture brief · Fuzzing Engine</span>
+        <blockquote>"The engine compiles the candidate, oracle, and generator C++ binaries sequentially. It uses LD_PRELOAD constructors to create persistent fork servers, eliminating per-test exec overhead. A single-threaded epoll loop streams data across six non-blocking pipes."</blockquote>
       </div>
-      <p>Phrase by phrase: the "compiler invoker" is <code>posix_spawn</code> of <code>g++</code> (page 1, section 4). "Executes the three binaries once" is realised with fork servers: exec once, then fork per test, using the constructor trick from page 1, section 9. "Expanded non-blocking pipes" are pipes with <code>F_SETPIPE_SZ</code> and <code>O_NONBLOCK</code> (page 2, section 1; page 4, section 6). The "single-threaded epoll event loop" is the pattern from page 4, section 8. Two numbers differ from the brief (<a href="#s4">section 4</a>).</p>
     </section>
 
     <section id="s1">
-      <h2>1. Compiling</h2>
-      <p><code>compile_one</code> runs <code>g++ -O2 -std=gnu++17 -pipe -o X.bin X.cpp</code> with <code>posix_spawnp</code>, stdin from <code>/dev/null</code> and stdout plus stderr into <code>X.compile.log</code>. It waits through a pidfd with a 60 s limit. The order is <strong>candidate, oracle, generator</strong>, sequentially, so a submission that doesn't compile fails after one compile instead of three. A candidate failure is <code>COMPILE_ERROR</code>; an oracle or generator failure is <code>REFERENCE_ERROR</code>. Either way the first 2,000 bytes of the log are returned.</p>
+      <h2>1. Compiling, fail-fast</h2>
+      <p><code>run_job</code> first sets the job to <code>COMPILING</code> and calls <code>compile_one</code> for each role, in the order <strong>candidate, oracle, generator</strong>:</p>
+      <pre class="code"><code>posix_spawn_file_actions_addopen(&amp;fa, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+posix_spawn_file_actions_addopen(&amp;fa, STDERR_FILENO, log, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+posix_spawn_file_actions_adddup2(&amp;fa, STDERR_FILENO, STDOUT_FILENO);  /* both into the log */
+char *argv[] = {"g++", "-O2", "-std=gnu++17", "-pipe", "-o", bin, src, NULL};
+posix_spawnp(&amp;pid, "g++", &amp;fa, NULL, argv, environ);
+if (wait_pid_timeout(pid, timeout_ms, &amp;status)) return 2;             /* 60 s limit */
+return (WIFEXITED(status) &amp;&amp; WEXITSTATUS(status) == 0) ? 0 : 1;</code></pre>
+      <ul>
+        <li><strong>Candidate first</strong>: a submission with a syntax error fails after one compile instead of three. That's the most common failure, and it frees the thread fastest.</li>
+        <li><strong><code>posix_spawnp</code></strong>, not fork: the server is multi-threaded (page 1, section 6). stdin is <code>/dev/null</code>, and stdout and stderr go to <code>X.compile.log</code>.</li>
+        <li><strong>A timed wait</strong> through a pidfd (page 2, section 9), killing <code>g++</code> after 60 s (<code>CC_COMPILE_TIMEOUT_MS</code>). Template-heavy code can make compilers run very long.</li>
+        <li>A candidate failure is <code>COMPILE_ERROR</code>; an oracle or generator failure is <code>REFERENCE_ERROR</code>. Either way the first 2,000 bytes of the log go into the result.</li>
+      </ul>
       <div class="callout result">
-        <span class="box-label">Result · compile share of a job (clean throughput run, a+b)</span>
-        <p><strong>All three compiles: 463 ms</strong> (median) · 10,000-test job end to end: 4.36 s, so compiling is \(0.463 / 4.36 \approx 11\%\) of it. At 100 tests (0.51 s end to end) it's about 91%.</p>
+        <span class="box-label">Result · compile share of a job (a+b)</span>
+        <p>All three compiles: 463 ms (median). A 10,000-test job takes 4.36 s end to end, so compiling is \(0.463 / 4.36 \approx 11\%\) of it. At 100 tests (0.51 s) it's about 91%. Compiling in parallel would shorten short jobs, at the cost of briefly using three cores on a thread budgeted for two. It hasn't been measured.</p>
       </div>
-      <p>Compiling in parallel would shorten short jobs, at the cost of briefly using three cores on a thread budgeted for two. It hasn't been measured, so the size of the gain is unknown.</p>
     </section>
 
     <section id="s2">
       <h2>2. Why not fork + exec on every test?</h2>
-      <p>The original engine ran the generator, user code and brute force with fork + exec on every test. Every exec of a C++ program repeats the same start-up work: map the binary, run the dynamic loader, map and relocate <code>libc</code> and <code>libstdc++</code>, run their constructors, then the program's own initialisers. None of it depends on the test.</p>
-      <p>A <em class="term">fork server</em> does that start-up once. After exec, a preloaded constructor waits for tests. For each test it forks, and the child, whose libraries are already loaded, goes straight to the program's static initialisers and <code>main()</code>. The same technique is used by the fuzzer AFL.</p>
-      <div class="tbl-wrap">
-      <table>
+      <p>The original engine ran generator, candidate and oracle with fork + exec on <em>every</em> test. Every exec of a C++ program repeats the same start-up work (page 1, section 10): map the binary, run the dynamic loader, map and relocate <code>libc</code> and <code>libstdc++</code>, run their constructors, then the program's own initialisers. None of it depends on the test.</p>
+      <p>A <em class="term">fork server</em> does that start-up <em>once</em>. After exec, a preloaded constructor waits for tests. For each test it forks, and the child, whose libraries are already loaded, goes straight on to the program's static initialisers and <code>main()</code>. The fuzzer AFL made this technique well known.</p>
+      <div class="tbl-wrap"><table>
         <caption>Per-test process work (a+b, three programs per test)</caption>
         <thead><tr><th></th><th>Original engine</th><th>Fork servers</th></tr></thead>
         <tbody>
           <tr><td>exec + dynamic loading</td><td>3 per test</td><td>3 per <em>job</em></td></tr>
           <tr><td>fork</td><td>3 per test</td><td>3 per test</td></tr>
-          <tr><td>fresh globals per test</td><td>yes</td><td>yes (fresh child)</td></tr>
-          <tr><td>measured cost per test</td><td>≈ 0.85 ms</td><td>≈ 0.39 ms</td></tr>
+          <tr><td>fresh globals per test</td><td>yes</td><td>yes (a fresh child)</td></tr>
+          <tr class="hi"><td>measured cost per test</td><td>≈ 0.85 ms</td><td>≈ 0.39 ms</td></tr>
         </tbody>
-      </table>
-      </div>
+      </table></div>
       <div class="eq">
         \[ \text{per-test cost} \approx \frac{T_{10{,}000} - T_{100}}{10{,}000 - 100} \]
         <p class="note">\(T_n\) is the median end-to-end time of an a+b job with \(n\) tests. Subtracting the 100-test time cancels the fixed costs (compiling, starting processes, HTTP) that both runs share.</p>
       </div>
       <div class="worked">
         <span class="box-label">Worked example · the two slopes</span>
-        <p><strong>Original engine</strong> (loop bound patched to 10,000; same container, same programs): \((8.97 - 0.55) / 9{,}900 = 8.42 / 9{,}900 \approx 0.850\) ms per test.</p>
-        <p><strong>Fork servers:</strong> \((4.36 - 0.51) / 9{,}900 = 3.85 / 9{,}900 \approx 0.389\) ms per test.</p>
-        <p>Ratio \(0.850 / 0.389 \approx 2.2\times\). End to end at 10,000 tests: \(8.97 / 4.36 \approx 2.06\times\) faster, or \((8.97 - 4.36) / 8.97 \approx 51\%\) less time.</p>
+        <p><strong>Original</strong> (loop bound patched to 10,000; same container, same programs): \((8.97 - 0.55) / 9{,}900 \approx 0.850\) ms per test.</p>
+        <p><strong>Fork servers:</strong> \((4.36 - 0.51) / 9{,}900 \approx 0.389\) ms per test.</p>
+        <p>Ratio \(0.850 / 0.389 \approx 2.2\times\). End to end at 10,000 tests: \(8.97 / 4.36 \approx 2.06\times\) faster, or 51% less time.</p>
       </div>
       <div class="callout impl">
         <span class="box-label">Be careful · what the 2.2× does and doesn't mean</span>
-        <p>It's a two-point fit per engine: 5 runs at 100 tests and 3 runs at 10,000, medians, one machine (4 vCPUs, arm64). The engines also differ in more than fork servers: the old one used 64 KiB pipes and a wall-clock <code>alarm</code>, the new one memfds, CPU-time limits and a nonce trailer. So "about 2× faster per test on a trivial program, mostly from removing per-test exec" is supported; "2.2× faster" as a universal constant isn't. On heavier programs, where the solution's own work dominates, the gap shrinks: sort-1000 costs 964 µs per test in the new engine, most of it the O(n²) oracle.</p>
+        <p>It's a two-point fit per engine: medians of 5 runs at 100 tests and 3 at 10,000, on one machine (4 vCPUs, arm64). The engines also differ in more than fork servers: 64 KiB pipes and a wall-clock alarm in the old one, memfds, CPU-time limits and a nonce trailer in the new. So "about 2× faster per test on a trivial program, mostly from removing per-test exec" is supported, and "2.2× faster" as a universal constant isn't. On heavier programs the gap shrinks: sort-1000 costs 964 µs per test in the new engine, most of it the O(n²) oracle.</p>
       </div>
+      <p><strong>Why not skip fork too, and run all tests in one process?</strong> Three reasons, from the study notes, all correct:</p>
+      <ul>
+        <li><strong>Leftover state.</strong> Competitive-programming code uses globals (<code>int dp[100005];</code>) and rarely resets them. Test 2 would see test 1's leftovers. A fresh fork per test starts from clean globals.</li>
+        <li><strong>Per-test limits.</strong> Time, memory and crash status are per process. One process running 1,000 tests can't tell you <em>which</em> test looped or crashed.</li>
+        <li><strong>Real end of file.</strong> <code>while (cin &gt;&gt; x)</code> needs stdin to end after each test.</li>
+      </ul>
     </section>
 
     <section id="s3">
       <h2>3. Inside a fork server</h2>
       <p>The execution thread starts each binary with <code>posix_spawn</code>, adding <code>LD_PRELOAD=/app/lib/libccfs.so</code> and four variables: the nonce, time limit, memory limit and output limit. Before the program's own code runs, the constructor <code>cc_forkserver_init</code> in <code>src/forkserver.c</code> does this:</p>
-<pre class="code"><code>if (!getenv("CC_FS_NONCE")) return;          /* not under the judge: behave normally */
-read limits; unsetenv(CC_FS_*, LD_PRELOAD);  /* the program's own children stay normal */
-prctl(PR_SET_PDEATHSIG, SIGKILL);            /* die if the worker dies */
-write(4, "---READY-&lt;nonce&gt;---\n");
+      <pre class="code"><code>if (!getenv("CC_FS_NONCE")) return;          /* not under the judge: behave normally       */
+read limits; unsetenv(CC_FS_*, LD_PRELOAD);  /* the program's own children stay normal     */
+prctl(PR_SET_PDEATHSIG, SIGKILL);            /* die if the worker dies (no orphans)        */
+write(4, "---READY-&lt;nonce&gt;---\n");              /* tell the worker it's alive                 */
 for (;;) {
-    read uint32 len from fd 3 (EOF: _exit(0), the job is over)
-    in  = memfd with the len bytes of stdin, rewound to 0
+    read uint32 len from fd 3                /* EOF: _exit(0), the job is over             */
+    in  = memfd holding the len bytes of stdin, rewound to 0
     out = memfd_create(); err = memfd_create();
     pid = fork();
-    if (pid == 0) {                          /* the test's child */
+    if (pid == 0) {                          /* ---- the test's child ----                 */
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
         dup2(in, 0); dup2(out, 1); dup2(err, 2); close the rest;
-        setrlimit(RLIMIT_AS, RLIMIT_FSIZE, RLIMIT_CPU, RLIMIT_CORE = 0);
-        setitimer(ITIMER_PROF, TL + 50 ms);
-        return;                              /* on into static initialisers and main() */
+        setrlimit(RLIMIT_AS = ML, RLIMIT_FSIZE = 64 MiB, RLIMIT_CPU = ceil(TL)+1 s, RLIMIT_CORE = 0);
+        setitimer(ITIMER_PROF, TL + 50 ms);  /* timers aren't inherited: set in the child  */
+        return;                              /* on into static initialisers and main()     */
     }
-    wait with pidfd + poll, SIGKILL after 2*TL + 200 ms; wait4 for status and rusage
+    wait with pidfd + poll; SIGKILL after 2*TL + 200 ms; wait4 for status and rusage
     bad_alloc = stderr contains "std::bad_alloc"
     sendfile(out -&gt; fd 4); write "---EOF-&lt;nonce&gt;--- status timed_out cpu_us wall_us maxrss_kb bad_alloc\n"
 }</code></pre>
-      <p>The key line is <code>return</code>. The child leaves the constructor exactly as if nothing had happened, and the loader carries on: C++ static initialisers, then <code>main()</code>. When <code>main</code> returns, <code>exit</code> flushes <code>std::cout</code> into the stdout memfd. The parent never sees the child's code. It sees an exit status, CPU time and the bytes in a memfd.</p>
+      <p>The key line is <code>return</code>. The child leaves the constructor as if nothing had happened, and the loader carries on: C++ static initialisers, then <code>main()</code>. When <code>main</code> returns, <code>exit</code> flushes <code>std::cout</code> into the stdout memfd. The parent never sees the child's code. It only sees an exit status, CPU time and the bytes in a memfd.</p>
       <div class="callout impl">
         <span class="box-label">In the code · details that keep a fork server correct</span>
         <ul>
-          <li><strong>No stdio in the fork server.</strong> It uses only <code>read</code>, <code>write</code> and <code>snprintf</code> into its own buffers. A <code>printf</code> buffered before a fork is copied into every child and printed again when each one exits. The original engine showed exactly this: with its stdout redirected, its start-up banner appeared once per ticket, 25 times in 25 tickets.</li>
-          <li><strong>Fresh state per test.</strong> Regression case <code>global-state-fresh-per-test</code> increments a global counter and adds it to the answer; it passes 2,000 tests only because each test starts from a newly forked copy. <code>reads-until-eof</code> passes because each child's stdin is a memfd with a real end.</li>
+          <li><strong>No stdio in the fork server.</strong> It uses only <code>read</code>, <code>write</code> and <code>snprintf</code> into its own buffers. Output buffered by <code>printf</code> before a fork is copied into every child and printed again when each one exits. The original engine showed exactly this: with its stdout redirected, its start-up banner appeared once per ticket, 25 times in 25 tickets.</li>
+          <li><strong>Fresh state per test.</strong> Regression case <code>global-state-fresh-per-test</code> increments a global counter and adds it to the answer. It passes 2,000 tests only because each test starts from a freshly forked copy. <code>reads-until-eof</code> passes because each child's stdin is a memfd with a real end.</li>
           <li><strong>A statically linked program ignores <code>LD_PRELOAD</code></strong> and never becomes a fork server. The engine would report "did not start as fork servers" after 5 s. The compile command never links statically, so this can't happen with the server's own binaries.</li>
           <li><strong>Not a sandbox.</strong> Limits cap time, memory and output, but a test program can still read files or open network connections. The README says so.</li>
         </ul>
@@ -109,10 +125,9 @@ for (;;) {
     </section>
 
     <section id="s4">
-      <h2>4. Six pipes, not five</h2>
-      <p>Each fork server has two pipes: a request pipe the worker writes to (fd 3 in the fork server) and a response pipe the worker reads from (fd 4). Three fork servers make six pipes.</p>
-      <div class="tbl-wrap">
-      <table>
+      <h2>4. Six pipes, hub and spoke</h2>
+      <p>The execution thread is the hub; the three fork servers are spokes. They never talk to each other directly. Each fork server has two one-way pipes: a <strong>request</strong> pipe the worker writes (fd 3 in the fork server) and a <strong>response</strong> pipe the worker reads (fd 4). Three fork servers make six pipes.</p>
+      <div class="tbl-wrap"><table>
         <thead><tr><th>Pipe</th><th>Carries</th><th>Framing</th></tr></thead>
         <tbody>
           <tr><td>worker → generator</td><td>one seed per test, as text</td><td>4-byte length + bytes</td></tr>
@@ -122,12 +137,18 @@ for (;;) {
           <tr><td>worker → candidate</td><td>the test input</td><td>4-byte length + bytes</td></tr>
           <tr><td>candidate → worker</td><td>candidate output</td><td>output + nonce trailer</td></tr>
         </tbody>
-      </table>
-      </div>
-      <p>The brief's five pipes assume the generator starts by itself and never needs input. A fork server needs a request for every test it runs, and the seed has to reach the generator somehow, hence the sixth pipe. Each pipe is created with <code>pipe2(O_CLOEXEC)</code>, lifted above fd 4 by <code>lift_fd</code>, enlarged to 1 MiB with <code>F_SETPIPE_SZ</code>, and set to <code>O_NONBLOCK</code> on the worker's end.</p>
+      </table></div>
+      <p><code>spawn_fsrv</code> sets each pair up carefully:</p>
+      <ol>
+        <li><code>pipe2(req, O_CLOEXEC)</code> and <code>pipe2(resp, O_CLOEXEC)</code>, so no other job's spawn inherits them (page 1, section 8);</li>
+        <li><code>lift_fd</code> moves the child's ends above fd 4, so the <code>dup2</code>s onto 3 and 4 can't clobber each other;</li>
+        <li><code>F_SETPIPE_SZ</code> to 1 MiB on the worker's ends (<code>CC_PIPE_SIZE</code>), so a large test moves in fewer wake-ups;</li>
+        <li><code>posix_spawn</code> with stdin/stdout/stderr on <code>/dev/null</code> and the pipes dup'd onto 3 and 4. The environment contains only <code>LD_PRELOAD</code>, the four limits and <code>PATH</code>, never the server's own environment (and so never <code>GEMINI_API_KEY</code>);</li>
+        <li>close the child's ends in the worker, and set <code>O_NONBLOCK</code> on the worker's ends.</li>
+      </ol>
       <div class="callout impl">
         <span class="box-label">Be careful · "streams I/O between the programs"</span>
-        <p>The programs never talk to each other directly. Every byte goes through the execution thread: generator output lands in a buffer, is copied once into a request frame, and that same frame is written to both the oracle and the candidate. "The worker streams each generated test to the oracle and candidate over pipes" is accurate; "the generator's pipe is connected to the candidate" isn't.</p>
+        <p>Every byte goes <em>through</em> the execution thread. Generator output lands in a buffer, is copied once into a request frame, and that same frame is written to both the oracle and the candidate. "The worker streams each generated test to the oracle and candidate over pipes" is accurate. "The generator's pipe is connected to the candidate" isn't. The brief's original "five pipes" assumed the generator needs no input, but a fork server needs a request for every test, and the seed has to reach it somehow. Hence six.</p>
       </div>
     </section>
 
@@ -138,30 +159,52 @@ for (;;) {
         <p>Nonce <code>3f9ac21b77e04d15</code>. The candidate's response pipe delivers:</p>
 <pre class="code"><code>1500002
 ---EOF-3f9ac21b77e04d15--- 256 0 812 1934 3120 0</code></pre>
-        <p>Everything before the marker, <code>1500002\n</code>, is the program's output (8 bytes). Then the fields: wait status 256, so <code>WIFEXITED</code> is true and \(256 / 256 = 1\) is the exit code; not timed out; 812 µs of CPU; 1,934 µs of wall time; 3,120 KiB peak memory; no <code>bad_alloc</code>. Even with a correct answer, the verdict module reports <code>RUNTIME_ERROR</code>, "exited with code 1" (<a href="10-part-5-verdicts.html#s3">Part 5</a>).</p>
+        <p>Everything before the marker, <code>1500002\n</code>, is the program's output (8 bytes). Then the fields: wait status 256, so <code>WIFEXITED</code> is true and \(256 / 256 = 1\) is the exit code; not timed out; 812 µs of CPU; 1,934 µs of wall time; 3,120 KiB peak memory; no <code>bad_alloc</code>. Even with a correct answer, the verdict is RUNTIME_ERROR, "exited with code 1" (Part 5).</p>
       </div>
-      <p><code>parse_trailer</code> searches only bytes it hasn't searched before, backing up \(\text{marker length} - 1\) bytes in case the marker straddles two reads. That keeps a large output linear: 1,288,895 bytes arriving in 64 KiB reads is about 20 searches over new data, not 20 searches over everything so far.</p>
+      <p>Two safety properties. The fork server writes the trailer only after its child has <em>exited</em>, so no program output can arrive after it. And the nonce is new for each job, so a program can't print a fake trailer to end its output early (odds \(2^{-64}\) per guess, page 4, section 7).</p>
+      <p><code>parse_trailer</code> searches only bytes it hasn't searched before (<code>f-&gt;scan</code>), backing up \(\text{marker length} - 1\) bytes in case the marker straddles two reads. That keeps large outputs linear: 1,288,895 bytes arriving in 64 KiB reads is about 20 searches over <em>new</em> data, not 20 searches over everything so far.</p>
     </section>
 
     <section id="s6">
       <h2>6. The single-threaded epoll loop</h2>
-      <p>After start-up (waiting up to 5 s for three <code>READY</code> lines), <code>run_job</code> registers each response pipe for <code>EPOLLIN</code> and each request pipe with an empty mask. Each epoll tag says which program and which direction. Then it loops:</p>
+      <p><strong>Start-up.</strong> Each response pipe is registered for <code>EPOLLIN</code>, each request pipe with an empty mask. Each epoll tag is <code>role × 2 + direction</code>, so one integer says which program and which pipe. The loop then waits up to 5 s for three <code>---READY-&lt;nonce&gt;---</code> lines. A program that exits first, or never says ready, fails the job with an internal error.</p>
+      <p><strong>Streaming.</strong> Then it runs a two-phase state machine per test \(k\):</p>
       <ol>
-        <li><strong>Test \(k\) begins:</strong> seed \(= \text{splitmix64}(\text{job\_seed} + k)\); write a seed frame to the generator.</li>
-        <li><strong>Generator done:</strong> judge the generator (a failure is <code>REFERENCE_ERROR</code>); hash its output into the distinct-input set; build one frame from it and send it to both the oracle and the candidate.</li>
-        <li><strong>Both done:</strong> judge the test (<a href="10-part-5-verdicts.html">Part 5</a>). Stop at the first failure. Otherwise record progress every 500 tests and, if \(k\) equals the test count, finish with <code>ACCEPTED</code>; else go to step 1 with \(k + 1\).</li>
+        <li><strong>Phase 0:</strong> seed \(= \text{splitmix64}(\text{job\_seed} + k)\); write a seed frame to the generator; wait.</li>
+        <li><strong>Generator done:</strong> judge the generator (a failure is <code>REFERENCE_ERROR</code>); hash its output into the distinct-input set; build <em>one</em> frame from it and send that frame to both oracle and candidate. <strong>Phase 1.</strong></li>
+        <li><strong>Both done:</strong> judge the test (Part 5). Stop at the first failure. Otherwise record progress every 500 tests and, if \(k\) is the last test, finish with <code>ACCEPTED</code>; else start test \(k + 1\) in phase 0.</li>
       </ol>
-      <p>Around those steps: <code>read_available</code> drains a readable pipe until <code>EAGAIN</code> into that program's growable buffer; <code>flush_request</code> writes pending request bytes and registers <code>EPOLLOUT</code> only while some remain. An <code>EPOLLHUP</code>, <code>EPOLLERR</code> or write error means a fork server died, which is <code>INTERNAL_ERROR</code>. If <code>epoll_wait</code> returns nothing for \(2 \times \text{TL} + 200 + 5{,}000\) ms (7.2 s at the default limit), a fork server has stopped responding, and that's also <code>INTERNAL_ERROR</code>. That watchdog is longer than the fork server's own per-test backstop, so it only fires if the fork server itself is stuck.</p>
-      <p>The oracle and candidate for the same test run at the same time: their frames go out together, and whichever finishes first simply waits in its buffer.</p>
-      <p><strong>Cleanup</strong>, whatever the outcome: close each request pipe (its fork server reads end of file and exits), send SIGKILL anyway, reap each with <code>waitpid</code>, free the buffers, delete the ticket directory, then publish the verdict.</p>
+      <p>The oracle and candidate for the same test run <em>at the same time</em>: their frames go out together, and whichever finishes first just waits in its buffer.</p>
+      <pre class="code"><code>n = epoll_wait(ep, evs, 8, watchdog_ms);
+if (n == 0) → "A fork server stopped responding"            /* watchdog */
+for each event:
+    if it's a request pipe (tag odd):  flush pending bytes; HUP/ERR → fork server died
+    else:                              read_available (drain to EAGAIN); parse_trailer
+then advance phase 0 → 1 → next test, as above</code></pre>
+      <ul>
+        <li><strong><code>read_available</code></strong> drains a readable pipe until <code>EAGAIN</code> into that program's growable buffer (Part 5, section 1).</li>
+        <li><strong><code>flush_request</code></strong> writes pending request bytes and turns <code>EPOLLOUT</code> on only while some remain (page 4, section 11).</li>
+        <li><strong>The watchdog</strong> is \(2 \times \text{TL} + 200 + 5{,}000\) ms (7.2 s at the default limit). That's longer than the fork server's own per-test backstop, so it only fires if the fork server itself is stuck.</li>
+        <li><strong>Cleanup</strong>, whatever the outcome: close each request pipe (its fork server reads end of file and exits), send SIGKILL anyway, reap each with <code>waitpid</code>, free the buffers, delete the ticket directory, then publish the verdict.</li>
+      </ul>
       <div class="callout result">
-        <span class="box-label">Result · large inputs and outputs through the loop (clean regression run)</span>
-        <p><strong>100,000-value input, 50 tests:</strong> ACCEPTED (the original: <code>GENERATOR ERROR (Signal 13)</code>) · <strong>1,288,895-byte identical outputs, 50 tests:</strong> ACCEPTED (original: runtime error in user code) · <strong>69,894-byte output wrong only in its last line:</strong> WRONG_ANSWER at token 13,500 (original: runtime error blamed on the brute force) · <strong>time-seeded generator, 2,000 tests:</strong> ACCEPTED with <code>distinct_inputs: 1</code>.</p>
+        <span class="box-label">Result · large inputs and outputs through the loop</span>
+        <p>100,000-value input, 50 tests: ACCEPTED (the original: <code>GENERATOR ERROR (Signal 13)</code>) · 1,288,895-byte identical outputs: ACCEPTED (original: runtime error in user code) · 69,894-byte output wrong only in its last line: WRONG_ANSWER at token 13,500 (original: runtime error blamed on the brute force) · time-seeded generator, 2,000 tests: ACCEPTED with <code>distinct_inputs: 1</code>.</p>
       </div>
-      <p><strong>What this supports.</strong> With memfds and a reader that always drains, output size no longer changes the verdict: the three IPC cases that broke the original now give the correct result. <strong>What it doesn't.</strong> Tests at the 64 MiB output limit, or inputs larger than the 2 MiB request body the server accepts for code; neither was exercised.</p>
+      <p><strong>What this supports:</strong> with memfds and a reader that always drains, output size no longer changes the verdict. <strong>What it doesn't:</strong> tests at the 64 MiB output limit, or inputs larger than the 2 MiB request body; neither was exercised.</p>
     </section>
 
-    <div class="recap"><span class="box-label">Carried forward</span>sequential compile candidate → oracle → generator, 60 s limit, 463 ms median (≈11% of a 10,000-test job) · fork server via LD_PRELOAD constructor: exec once, fork per test, child returns into static init and main · memfd stdin/stdout/stderr, rlimits, ITIMER_PROF, pidfd backstop, sendfile, nonce trailer · no stdio in the fork server (buffer duplication) · 6 pipes, 1 MiB, O_NONBLOCK, lift_fd · trailer fields and incremental marker scan · epoll loop phases, EPOLLOUT toggling, 7.2 s watchdog, progress every 500, stop on first failure, cleanup order · per-test slope 0.850 → 0.389 ms (≈2.2×), 10,000-test job 8.97 → 4.36 s, with its caveats · IPC regression cases fixed.</div>
+    <section id="check">
+      <h2>Check yourself</h2>
+      <details class="q"><summary>What does a fork server save per test, and what does it still pay?</summary><p>It saves exec and dynamic loading (mapping the binary, loading and relocating libc and libstdc++, running their constructors). It still pays one fork per program per test.</p></details>
+      <details class="q"><summary>Why does the child "return" from the constructor instead of calling main itself?</summary><p>Returning lets the loader continue normally: the program's static initialisers, then main, then exit, which flushes output. Calling main directly would skip the initialisers.</p></details>
+      <details class="q"><summary>Why must ITIMER_PROF be set in the child rather than once in the fork server?</summary><p>fork doesn't copy interval timers, so each child must set its own.</p></details>
+      <details class="q"><summary>Why can't the fork server use printf for its protocol?</summary><p>Buffered output would be copied into every forked child and printed again when each one exits.</p></details>
+      <details class="q"><summary>Why six pipes and not five?</summary><p>The generator is a fork server too, so it needs a request pipe to receive each test's seed, as well as a response pipe.</p></details>
+      <details class="q"><summary>What happens if a program prints ---EOF---?</summary><p>Nothing: the real marker contains a random 16-hex-digit nonce chosen per job, and the fork server writes it only after the child has exited.</p></details>
+    </section>
+
+    <div class="recap"><span class="box-label">Carried forward</span>compile candidate → oracle → generator with posix_spawnp + pidfd, 60 s, 463 ms median · fork server: exec once, fork per test, child returns into static init and main · why not batch tests in one process · constructor loop: memfds, rlimits, ITIMER_PROF in the child, pidfd backstop, sendfile, nonce trailer, no stdio · six pipes, hub and spoke; pipe2, lift_fd, 1 MiB, clean env, O_NONBLOCK · trailer fields and incremental scan · READY handshake, two-phase loop, oracle and candidate in parallel, EPOLLOUT toggling, 7.2 s watchdog, cleanup order · per-test 0.850 → 0.389 ms with its caveats.</div>
   </main>
   <div class="pager">
     <a href="08-part-3-worker-pools.html"><span class="lbl">Back</span>← Part 3 · Worker pools</a>

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Stress testing · Concurrent Code Evaluation Server</title>
+<title>Stress Testing · Concurrent Code Evaluation Server</title>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
@@ -15,63 +15,67 @@
 <div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
 <div class="page">
   <header class="masthead">
-    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Prerequisite 5 · Stress testing</span></div>
-    <span class="stage-tag">Prerequisite 5</span>
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">5 · Stress testing</span></div>
+    <span class="stage-tag">Level 1 · Foundations 5 of 5</span>
     <h1 class="title">Stress testing: oracles, generators and verdicts</h1>
-    <p class="dek">The testing idea the whole server exists to run: compare a fast solution with a slow, obviously correct one on many random inputs. How likely it is to find a bug, why seeds matter, how outputs are compared, and what a verdict can and can't prove.</p>
+    <p class="dek">The testing theory behind the server: how likely random tests are to find a bug, why seeds matter, how to compare two outputs fairly, and how a judge assigns blame. This page is about correctness, not systems.</p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>wait status and exit codes from <a href="01-processes-and-files.html#s7">page 1, section 7</a> · signals, resource limits and CPU time from <a href="02-ipc-and-signals.html#s5">page 2, sections 5–7</a>.</div>
+    <div class="recap"><span class="box-label">Uses</span>the roles candidate, oracle and generator from <a href="00-the-big-picture.html#s1">page 0</a> · exit statuses and signals from <a href="01-processes-and-files.html#s9">page 1, section 9</a> and <a href="02-ipc-and-signals.html#s5">page 2, section 5</a>.</div>
 
     <section id="s1">
-      <h2>1. Why stress test</h2>
-      <p>A competitive-programming solution can pass the sample tests and still be wrong: an overflow at the largest values, an off-by-one when \(n = 1\), a greedy choice that fails on one unusual arrangement. The hidden tests find those bugs; you don't get to see them. <em class="term">Stress testing</em> finds them yourself: generate many random inputs, run your solution and a trusted slow solution on each, and stop at the first disagreement. That input is a concrete, reproducible counterexample.</p>
+      <h2>1. The loop</h2>
+      <pre class="code"><code>for k = 1 .. n:
+    input    = generator(seed_k)
+    expected = oracle(input)
+    got      = candidate(input)
+    if candidate crashed or was too slow:  report it, stop
+    if got != expected:                    report input, expected, got; stop
+report "passed n tests"</code></pre>
+      <p>Everything else in this project is about running this loop fast, safely and fairly for many users at once. It rests on one assumption: <strong>the oracle is right on every input the generator produces.</strong> That's why generators keep sizes small. An \(O(n^3)\) brute force is instant at \(n = 10\) and hopeless at \(n = 100{,}000\).</p>
     </section>
 
     <section id="s2">
-      <h2>2. Three programs</h2>
-      <div class="tbl-wrap">
-      <table>
-        <thead><tr><th>Role</th><th>Also called</th><th>Job</th><th>Must be</th></tr></thead>
+      <h2>2. The three roles, precisely</h2>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Role</th><th>Also called</th><th>Must be</th></tr></thead>
         <tbody>
-          <tr><td><em class="term">Candidate</em></td><td>user code, solution under test</td><td>the fast solution you want to check</td><td>whatever you wrote</td></tr>
-          <tr><td><em class="term">Oracle</em></td><td>brute force, reference, "brute"</td><td>computes the correct answer, often by trying everything</td><td>obviously correct on the generated inputs, and fast enough on them</td></tr>
-          <tr><td><em class="term">Generator</em></td><td>"gen"</td><td>prints one valid random test</td><td>valid for the problem's constraints; small enough for the oracle</td></tr>
+          <tr><td>Candidate</td><td>user code, solution under test</td><td>whatever you wrote</td></tr>
+          <tr><td>Oracle</td><td>brute force, reference</td><td>obviously correct on the generated inputs, and fast enough on them</td></tr>
+          <tr><td>Generator</td><td>gen</td><td>prints one <em>valid</em> input for the problem's constraints; small enough for the oracle; decided entirely by its seed</td></tr>
         </tbody>
-      </table>
-      </div>
-      <p>The method rests on one assumption: <strong>the oracle is right on every input the generator produces.</strong> That is why generators keep sizes small. An \(O(n^3)\) brute force is instant at \(n = 10\) and hopeless at \(n = 100{,}000\).</p>
+      </table></div>
     </section>
 
     <section id="s3">
       <h2>3. How likely is a bug to be found?</h2>
-      <p>Suppose a bug shows up on a fraction \(p\) of the inputs the generator can produce, and tests are drawn independently. The chance that all \(n\) tests miss it is \((1-p)^n\), so:</p>
+      <p>Suppose a bug shows up on a fraction \(p\) of the inputs the generator can produce, and tests are drawn independently. All \(n\) tests miss it with probability \((1-p)^n\), so:</p>
       <div class="eq">
         \[ P(\text{detect within } n \text{ tests}) = 1 - (1-p)^n \qquad n_{\text{needed}} = \left\lceil \frac{\ln(1 - \text{confidence})}{\ln(1-p)} \right\rceil \qquad \mathbb{E}[\text{first failing test}] = \frac{1}{p} \]
-        <p class="note">The first formula gives the detection probability. The second inverts it: the number of tests needed to reach a target confidence. The third is the mean of a geometric distribution: on average the bug first appears at test \(1/p\).</p>
+        <p class="note">The first gives the detection probability. The second inverts it: tests needed to reach a target confidence. The third is the mean of a geometric distribution: on average the bug first appears at test \(1/p\).</p>
       </div>
       <div class="worked">
         <span class="box-label">Worked example · a bug on 1 input in 1,000</span>
         <p>Take \(p = 0.001\), so \(\ln(1-p) = \ln 0.999 \approx -0.0010005\).</p>
-        <p><strong>100 tests</strong> (the original engine): \((0.999)^{100} = e^{100 \times (-0.0010005)} = e^{-0.10005} \approx 0.9048\), so \(P(\text{detect}) \approx 1 - 0.9048 = 0.095\), <strong>9.5%</strong>.</p>
-        <p><strong>10,000 tests</strong>: \((0.999)^{10{,}000} = e^{-10.005} \approx 4.5 \times 10^{-5}\), so \(P(\text{detect}) \approx 99.995\%\).</p>
-        <p><strong>Tests for 99% confidence</strong>: \(\ln(0.01) / \ln(0.999) = -4.6052 / -0.0010005 \approx 4{,}602.9\), so 4,603 tests.</p>
-        <p><strong>Expected first failure</strong>: \(1/p = 1{,}000\). The regression case <code>bug-1-in-1000-inputs</code> (the candidate is wrong whenever \(a\) is a multiple of 1,000) first failed at <strong>test 711</strong> with seed 20260912. That's one draw from a geometric distribution, not a measurement of the mean.</p>
+        <p><strong>100 tests</strong> (the original engine): \((0.999)^{100} = e^{-0.10005} \approx 0.9048\), so \(P(\text{detect}) \approx 9.5\%\).</p>
+        <p><strong>10,000 tests</strong> (the new default): \((0.999)^{10{,}000} = e^{-10.005} \approx 4.5 \times 10^{-5}\), so \(P(\text{detect}) \approx 99.995\%\).</p>
+        <p><strong>Tests for 99% confidence:</strong> \(\ln(0.01) / \ln(0.999) = -4.6052 / -0.0010005 \approx 4{,}603\).</p>
+        <p><strong>Expected first failure:</strong> \(1/p = 1{,}000\). The regression case <code>bug-1-in-1000-inputs</code> first failed at test 711 with seed 20260912. That's one draw from a geometric distribution, not a measurement of the mean.</p>
       </div>
       <div class="worked">
         <span class="box-label">Worked example · where more tests stop helping</span>
-        <p>A bug triggered only when \(a = 1{,}000{,}000\), with \(a\) uniform on \([1, 10^6]\), has \(p = 10^{-6}\). Even 10,000 tests give \(1 - e^{10{,}000 \times (-10^{-6})} = 1 - e^{-0.01} \approx 1.0\%\). Rare edge cases need a generator that <em>deliberately</em> produces extremes, not just more random tests.</p>
+        <p>A bug triggered only when \(a = 10^6\), with \(a\) uniform on \([1, 10^6]\), has \(p = 10^{-6}\). Even 10,000 tests give \(1 - e^{-0.01} \approx 1\%\). Rare edge cases need a generator that deliberately produces extremes, not just more random tests. That's why the LLM prompt asks for extreme values on some seeds.</p>
       </div>
     </section>
 
     <section id="s4">
       <h2>4. Seeds, reproducibility and distinct inputs</h2>
-      <p>A <em class="term">pseudo-random number generator</em> (PRNG) such as <code>std::mt19937_64</code> produces a fixed sequence determined by its <em class="term">seed</em>. Same seed, same test. That makes a failure reproducible, provided the judge controls the seed.</p>
-      <p>Section 3's formula assumes \(n\) <em>different</em> tests. A generator seeded with <code>time(0)</code>, which changes once per second, produces the same test for every run within that second. If tests run hundreds per second, the effective \(n\) collapses to the number of distinct seconds.</p>
-      <div class="callout impl">
+      <p>A pseudo-random number generator (PRNG) such as <code>std::mt19937_64</code> produces a fixed sequence decided by its seed. Same seed, same test. That makes a failure reproducible, <em>if the judge controls the seed</em>.</p>
+      <p>Section 3 assumes \(n\) <em>different</em> tests. A generator seeded with <code>time(0)</code> changes seed once per second, so every test in the same second is identical, and the effective \(n\) collapses to the number of distinct seconds.</p>
+      <div class="callout result">
         <span class="box-label">Measured · a time-seeded generator in both engines</span>
-        <p>In the macOS audit of the original engine, a <code>srand(time(0))</code> generator ran 100 rounds and produced <strong>2 distinct inputs</strong>, and the ticket was still reported as "Passed 100 rigorous stress tests". In the new engine the same generator ran 2,000 tests with <strong>1 distinct input</strong>. The verdict is still <code>ACCEPTED</code> (the candidate was correct), but the result now reports <code>distinct_inputs: 1</code>, so the weak test run is visible.</p>
+        <p>In an audit run of the original engine, a <code>srand(time(0))</code> generator ran 100 rounds and produced 2 distinct inputs, and the ticket still said "Passed 100 rigorous stress tests". In the new engine the same generator ran 2,000 tests with 1 distinct input. The verdict is still ACCEPTED (the candidate was correct), but the result now reports <code>distinct_inputs: 1</code>, so the weak test run is visible.</p>
       </div>
       <div class="callout impl">
         <span class="box-label">In the code · the seed contract</span>
@@ -83,8 +87,8 @@
       <h2>5. Comparing outputs</h2>
       <p>Judges almost never compare bytes exactly. A trailing space or a missing final newline isn't a wrong answer. A <em class="term">token comparator</em> splits both outputs on any whitespace (spaces, tabs, newlines, <code>\r</code>) and compares the resulting words one by one.</p>
       <div class="worked">
-        <span class="box-label">Worked example · the same answer, three spellings</span>
-        <p>Oracle output <code>"1 2 3\n"</code>; candidate output <code>"1\n2\n3   \n\n"</code>. Tokens: <code>[1, 2, 3]</code> and <code>[1, 2, 3]</code>, so they're equal. Byte comparison would call this a wrong answer. The original engine used <code>strcmp</code> and did exactly that: regression cases <code>trailing-space</code> and <code>no-trailing-newline</code> were reported <code>WRONG ANSWER</code> for correct programs.</p>
+        <span class="box-label">Worked example · the same answer, spelled three ways</span>
+        <p>Oracle: <code>"1 2 3\n"</code>. Candidate: <code>"1\n2\n3   \n\n"</code>. Tokens: <code>[1, 2, 3]</code> and <code>[1, 2, 3]</code>, so they're equal. Byte comparison would call it wrong. The original engine used <code>strcmp</code> and did exactly that: regression cases <code>trailing-space</code> and <code>no-trailing-newline</code> were reported WRONG ANSWER for correct programs.</p>
       </div>
       <p>Real-valued answers usually allow a small error. The standard rule accepts when either the absolute or the relative error is within \(\varepsilon\):</p>
       <div class="eq">
@@ -92,46 +96,60 @@
         <p class="note">\(a\) is the oracle's token and \(b\) the candidate's, both parsed as real numbers; \(\varepsilon\) is <code>float_tolerance</code>. The relative form matters for large values, where an absolute \(10^{-6}\) is stricter than double precision can deliver.</p>
       </div>
       <div class="worked">
-        <span class="box-label">Worked example · regression cases float-within-tolerance and float-exact-mode</span>
-        <p>Oracle prints \(a = 0.432399513\), candidate prints \(b = 0.4323995\). \(|a - b| = 1.3 \times 10^{-8}\). With \(\varepsilon = 10^{-6}\): \(1.3 \times 10^{-8} \le 10^{-6}\), accepted. With \(\varepsilon = 0\) the tokens must match byte for byte: <code>WRONG_ANSWER</code> at token 1.</p>
+        <span class="box-label">Worked example · float-within-tolerance vs float-exact-mode</span>
+        <p>Oracle prints \(a = 0.432399513\), candidate \(b = 0.4323995\). \(|a - b| = 1.3 \times 10^{-8}\). With \(\varepsilon = 10^{-6}\): accepted. With \(\varepsilon = 0\) the tokens must match byte for byte: WRONG_ANSWER at token 1.</p>
       </div>
-      <p>Integers are never compared with tolerance. A double has 53 bits of mantissa, so it represents every integer only up to \(2^{53} \approx 9.007 \times 10^{15}\). Beyond that, \(10^{18}\) and \(10^{18} + 1\) round to the same double, and a tolerant comparison would accept an off-by-one answer to a 64-bit problem.</p>
+      <p><strong>Integers are never compared with tolerance.</strong> A <code>double</code> has 53 bits of mantissa, so it represents every integer exactly only up to \(2^{53} \approx 9.007 \times 10^{15}\). Beyond that, \(10^{18}\) and \(10^{18} + 1\) round to the same double, and a tolerant comparison would accept an off-by-one answer to a 64-bit problem.</p>
       <div class="callout impl">
         <span class="box-label">Be careful · what the comparator can't do</span>
-        <p>Problems with several valid answers (any shortest path, any valid permutation) need a problem-specific <em class="term">checker</em> that validates the candidate's answer rather than comparing it with one reference answer. This server doesn't support custom checkers: on such problems a correct candidate can be reported as a wrong answer.</p>
+        <p>Problems with several valid answers (any shortest path, any valid permutation) need a problem-specific <em>checker</em> that validates the candidate's answer instead of comparing it with one reference answer. This server doesn't support custom checkers, so on such problems a correct candidate can be reported as a wrong answer.</p>
       </div>
     </section>
 
     <section id="s6">
       <h2>6. Verdicts, blame, and false verdicts</h2>
-      <p>A verdict makes two claims: whether the candidate failed, and whose fault a failure was. Getting blame right matters as much as detection. If the oracle times out, nothing is known about the candidate, and reporting "time limit exceeded" sends the user off to optimise correct code.</p>
+      <p>A verdict makes two claims: <em>whether</em> the candidate failed, and <em>whose fault</em> a failure was. Blame matters as much as detection. If the oracle times out, nothing is known about the candidate, and saying "time limit exceeded" sends the user off to optimise correct code.</p>
       <p>Two kinds of wrong verdict, with the candidate as the thing under test:</p>
       <ul>
-        <li>a <em class="term">false negative</em> reports <code>ACCEPTED</code> for a buggy candidate: the bug was missed;</li>
-        <li>a <em class="term">false positive</em> reports a failure for a correct candidate, or blames the candidate for the oracle's or generator's failure.</li>
+        <li>a <strong>false negative</strong> reports ACCEPTED for a buggy candidate: the bug was missed;</li>
+        <li>a <strong>false positive</strong> reports a failure for a correct candidate, or blames it for the oracle's or generator's failure.</li>
       </ul>
-      <p>Their causes differ. <strong>The judge itself</strong> can cause both: byte comparison (false positives), ignored exit codes (false negatives), pipe buffer limits (false positives). Those are bugs, fixable and testable. <strong>Random testing</strong> causes false negatives with probability \((1-p)^n\), as in section 3, and no judge can drive that to zero. <strong>A wrong oracle or invalid generator</strong> causes either kind, and the judge can't detect it from outputs alone.</p>
+      <p>They have three different sources:</p>
+      <ol>
+        <li><strong>The judge itself</strong> can cause both: byte comparison (false positives), ignored exit codes (false negatives), pipe buffer limits (false positives). These are bugs: fixable and testable.</li>
+        <li><strong>Random testing</strong> causes false negatives with probability \((1-p)^n\) (section 3). No judge can drive that to zero.</li>
+        <li><strong>A wrong oracle or invalid generator</strong> causes either kind, and the judge can't detect it from outputs alone.</li>
+      </ol>
       <div class="callout impl">
-        <span class="box-label">Be careful · "prevents 100% of false negatives" is not a defensible claim</span>
-        <p>Nothing can guarantee a stress tester never accepts a buggy solution: the bug might need an input the generator never produces, and with probability \((1-p)^n\) random tests miss it anyway. What this project does support is narrower and measurable: <strong>on the 25-case regression suite, the new engine returns the expected verdict in 25/25 cases, the original engine in 15/25</strong>, and every one of the original's errors traces to a specific judge bug (sections 2–6 of prerequisite 2 and section 5 here). Say that instead.</p>
+        <span class="box-label">Be careful · "prevents 100% of false negatives" is not defensible</span>
+        <p>No stress tester can guarantee it never accepts a buggy solution: the bug might need an input the generator never produces, and random tests miss with probability \((1-p)^n\) anyway. What this project <em>does</em> show is narrower and measurable. On the 25-case regression suite the new engine returns the expected verdict in 25/25 cases and the original in 15/25, and every miss of the original traces to a specific judge bug. Say that instead.</p>
       </div>
     </section>
 
     <section id="s7">
       <h2>7. When an LLM writes the oracle and generator</h2>
       <p>Asking an LLM for the brute force and generator removes the manual work, and adds three risks the judge can only partly contain:</p>
-      <ol>
+      <ul>
         <li><strong>A shared misunderstanding.</strong> If the LLM misreads the problem the same way the user did, oracle and candidate agree and a wrong solution passes. Nothing in the outputs reveals it.</li>
         <li><strong>Invalid inputs.</strong> A generator that breaks the constraints (\(n = 0\) when \(n \ge 1\) is promised) can make a correct candidate "fail".</li>
-        <li><strong>Inputs too big for the oracle.</strong> The oracle times out and the result is <code>REFERENCE_ERROR</code>, not a verdict on the candidate.</li>
-      </ol>
-      <div class="callout impl">
-        <span class="box-label">In the code · the original prompt asked for a contradiction</span>
-        <p>The original worker's prompt asked for a "simple" brute force <em>and</em> a generator using limits like "N up to 100,000", while the engine enforced a 2 s limit on the brute force. Any super-linear brute force at that size times out, and the old engine reported that as <code>TIME LIMIT EXCEEDED ... in Brute Force</code>. The new prompt (<code>PROMPT_FMT</code> in <code>src/ai.c</code>) asks for small sizes on most seeds, deliberate extreme values on some seeds, and a generator seeded only from stdin, never from <code>time()</code> or <code>std::random_device</code>.</p>
+        <li><strong>Inputs too big for the oracle.</strong> The oracle times out, and the result is REFERENCE_ERROR, not a verdict on the candidate.</li>
+      </ul>
+      <div class="callout fix">
+        <span class="box-label">Bug found · the original prompt asked for a contradiction</span>
+        <p>The original worker asked for a "simple" brute force together with a generator using limits like "N up to 100,000", while enforcing a 2 s limit on the brute force. Any super-linear brute force times out at that size, and the old engine reported it as the user's time limit. The new prompt (<code>PROMPT_FMT</code> in <code>src/ai.c</code>) asks for small sizes on most seeds, deliberate extremes on some seeds, and a generator seeded only from stdin, never from <code>time()</code> or <code>std::random_device</code>.</p>
       </div>
     </section>
 
-    <div class="recap"><span class="box-label">Carried forward</span>candidate, oracle, generator and the oracle-correctness assumption · \(P = 1-(1-p)^n\), tests needed for a confidence level, expected first failure \(1/p\); 9.5% at 100 tests vs 99.995% at 10,000 for \(p = 10^{-3}\) · seeds, splitmix64 per-test seeds, distinct-input counting · token comparison, absolute-or-relative float tolerance, integers exact because of \(2^{53}\) · no custom checkers · false negatives vs false positives and their three sources · LLM oracle risks and the prompt contract.</div>
+    <section id="check">
+      <h2>Check yourself</h2>
+      <details class="q"><summary>A bug hits 1 input in 1,000. Roughly how likely is it to be found in 100 tests, and in 10,000?</summary><p>About 9.5% and about 99.995%: \(1-(0.999)^{n}\).</p></details>
+      <details class="q"><summary>Why does the result include distinct_inputs?</summary><p>A generator that ignores its seed (say, seeded by time) repeats the same test, so "passed 10,000 tests" might mean one test. The count makes that visible.</p></details>
+      <details class="q"><summary>Why are integers compared exactly even when float_tolerance &gt; 0?</summary><p>Above \(2^{53}\) a double can't tell neighbouring integers apart, so a tolerant comparison could accept an off-by-one 64-bit answer.</p></details>
+      <details class="q"><summary>The oracle times out on a test and the candidate's answer looks fine. What verdict, and why?</summary><p>REFERENCE_ERROR. Without the oracle's answer nothing is known about the candidate, so blaming the candidate would be a false positive.</p></details>
+      <details class="q"><summary>What's the one risk of LLM-written oracles that no amount of testing inside the judge can catch?</summary><p>The LLM misunderstanding the problem in the same way as the candidate's author. Then both programs agree and the bug is invisible.</p></details>
+    </section>
+
+    <div class="recap"><span class="box-label">Carried forward</span>the stress loop and the oracle-correctness assumption · \(P = 1-(1-p)^n\), tests for a confidence level, first failure ≈ \(1/p\); 9.5% at 100 vs 99.995% at 10,000 for \(p = 10^{-3}\) · seeds, splitmix64 per-test seeds, distinct-input counting · token comparison, absolute-or-relative tolerance, integers exact beyond \(2^{53}\) · no custom checkers · false negatives vs false positives and their three sources · LLM oracle risks and the prompt contract.</div>
   </main>
   <div class="pager">
     <a href="04-network-and-event-loops.html"><span class="lbl">Back</span>← 4 · Networking and epoll</a>

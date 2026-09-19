@@ -59,7 +59,7 @@
           <p>Another platform difference: integer division by zero traps with SIGFPE on x86-64 but returns 0 on arm64, where the container ran.</p>
           <p>For finding UB in your own code: <code>-fsanitize=address,undefined</code> in tests, and <code>-Wall -Wextra</code>. My server builds with zero warnings under those flags.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/01-processes-and-files.html#s9">Prerequisite 1, section 9</a> · <a href="../explanations/02-ipc-and-signals.html#s5">Prerequisite 2, section 5</a></p>
+        <p class="review">Review: <a href="../explanations/01-processes-and-files.html#s10">Page 1, section 10</a> · <a href="../explanations/02-ipc-and-signals.html#s5">Page 2, section 5</a></p>
       </article>
 
       <article class="qa" id="p2">
@@ -73,7 +73,7 @@
           \[ P(\text{detect}) = 1 - (1-p)^n \]
           <p>With \(p = 10^{-6}\) and \(n = 10{,}000\), that's only about 1%. Deliberately generating the maximum on, say, one seed in ten makes \(p = 0.1\), and 50 tests find it with probability \(1 - 0.9^{50} \approx 99.5\%\).</p>
         </div>
-        <p class="review">Review: <a href="../explanations/05-stress-testing.html#s3">Prerequisite 5, section 3</a></p>
+        <p class="review">Review: <a href="../explanations/05-stress-testing.html#s3">Page 5, section 3</a></p>
       </article>
 
       <article class="qa" id="p3">
@@ -87,7 +87,7 @@
           <p>The relative form matters for large magnitudes: at \(10^{12}\), a double's spacing is about \(10^{-4}\), so an absolute \(10^{-6}\) is impossible to meet. For example, 0.432399513 against 0.4323995 differ by \(1.3 \times 10^{-8}\), which passes at \(\varepsilon = 10^{-6}\).</p>
           <p>Integers must be exact. A double has 53 bits of mantissa, so it represents all integers exactly only up to \(2^{53} \approx 9.0 \times 10^{15}\). Answers to 64-bit problems go up to about \(9.2 \times 10^{18}\), where \(10^{18}\) and \(10^{18} + 1\) round to the same double. Parsing both as doubles and comparing with tolerance would accept an off-by-one answer. My comparator applies tolerance only when a token contains a decimal point or exponent, and never to two integers.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/05-stress-testing.html#s5">Prerequisite 5, section 5</a></p>
+        <p class="review">Review: <a href="../explanations/05-stress-testing.html#s5">Page 5, section 5</a></p>
       </article>
 
       <article class="qa" id="p4">
@@ -126,7 +126,7 @@
           <p><code>LD_PRELOAD</code> tells the loader to load extra libraries first. Their symbols take precedence, which is how people interpose functions like <code>malloc</code>, and their constructors run before the program's code.</p>
           <p>I used only the constructor part. My preloaded library's constructor turns the process into a fork server before <code>main</code>, and each forked child returns from it into the program's normal start-up. The cost of exec plus dynamic loading is paid once per program per job, instead of per test. The limitation is that statically linked binaries ignore <code>LD_PRELOAD</code>; the judge compiles every binary itself, dynamically, so that can't happen.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/01-processes-and-files.html#s9">Prerequisite 1, section 9</a> · <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Part 4, section 3</a></p>
+        <p class="review">Review: <a href="../explanations/01-processes-and-files.html#s10">Page 1, section 10</a> · <a href="../explanations/09-part-4-fuzzing-engine.html#s3">Part 4, section 3</a></p>
       </article>
 
       <article class="qa" id="p6">
@@ -234,7 +234,7 @@ size_t first_mismatch(const char *a, size_t na, const char *b, size_t nb) {
           </ul>
           <p>What I didn't optimise: the worker copies each generated test once into a request frame shared by the oracle and candidate writes, and the input then passes through a pipe into a memfd. For typical small tests those copies are negligible next to the processes themselves.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s3">Prerequisite 2, section 3</a> · <a href="../explanations/09-part-4-fuzzing-engine.html#s4">Part 4, section 4</a></p>
+        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s3">Page 2, section 3</a> · <a href="../explanations/09-part-4-fuzzing-engine.html#s4">Part 4, section 4</a></p>
       </article>
 
       <article class="qa" id="p11">
@@ -261,7 +261,7 @@ size_t first_mismatch(const char *a, size_t na, const char *b, size_t nb) {
           <p>For a judge this matters in two ways. I/O is CPU time too, so on large tests a correct algorithm with slow I/O can exceed the limit; that's arguably correct, since real judges time the same way, but the verdict message should say CPU time so the user knows. And unflushed output: if a program is killed on a time limit, anything still in its buffer is lost. That doesn't change the verdict, but the shown output looks truncated.</p>
           <p>A measured example of I/O cost from the regression suite: a candidate that writes 2,000 unbuffered debug lines to <code>cerr</code> per test used about 1.6 ms of CPU per test, against about 0.13 ms for the same answer without the debug output. It still passed, because stderr is ignored and it stayed within the limit.</p>
         </div>
-        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s7">Prerequisite 2, section 7</a></p>
+        <p class="review">Review: <a href="../explanations/02-ipc-and-signals.html#s8">Page 2, section 8</a></p>
       </article>
     </section>
 

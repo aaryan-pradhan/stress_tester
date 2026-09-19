@@ -136,7 +136,7 @@ Fitting a line through the 100-test and 10,000-test runs gives about 0.85 ms per
 - **Not a security sandbox.** Programs run with resource limits only: no namespaces, seccomp or cgroups. Use it only with code you trust.
 - **In-memory state.** Tickets are lost when the server restarts. Finished tickets are evicted after `CC_JOB_TTL_S`.
 - **One thread per waiting client.** Each waiter holds a 256 KiB stack. A client that disconnects keeps its waiter asleep until the verdict.
-- **Serial request reads.** The master thread reads each request itself, bounded by a 5 s receive timeout, so one slow client delays the next accept by up to 5 s.
+- **Serial request reads.** The master thread reads each request itself, bounded by a 5 s receive timeout, so a silent client delays the next accept by up to 5 s, and a client that trickles bytes (resetting the per-`recv` timeout each time) can hold the master thread until the 16 KiB header or 2 MiB body limit is reached.
 - **Random testing can miss bugs.** A bug triggered by a fraction *p* of inputs survives *n* tests with probability (1 − *p*)ⁿ. The result reports `distinct_inputs` so a generator that ignores its seed is visible.
 - **The oracle is only as good as its author.** An LLM-written brute force can share the candidate's misunderstanding of the problem.
 - **Undefined behaviour depends on the compiler.** For example, `g++ -O2` removed a null-pointer write outright, so that program exited normally instead of crashing.

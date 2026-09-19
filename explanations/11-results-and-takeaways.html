@@ -15,14 +15,14 @@
 <div class="offline-note">Formulas are typeset by KaTeX, which loads from the internet. Without a connection they show as raw LaTeX.</div>
 <div class="page">
   <header class="masthead">
-    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Wrap-up · Results</span></div>
-    <span class="stage-tag">Wrap-up</span>
+    <div class="crumb"><a href="index.html">Explanations</a><span class="sep">/</span><span class="here">Level 3 · Results</span></div>
+    <span class="stage-tag">Level 3 · Evidence 1 of 2</span>
     <h1 class="title">Results, and what they support</h1>
     <p class="dek">Every measurement in one place, with the conditions it was taken under: verdict correctness case by case against the original engine, speed, concurrency, waiting clients and LLM isolation. Then which comparisons are fair, and which conclusions hold.</p>
   </header>
   <main>
 
-    <div class="recap"><span class="box-label">Uses</span>detection probability and blame from <a href="05-stress-testing.html#s3">prerequisite 5</a> · the submit path and waiters from <a href="06-part-1-network-ingestion.html">Part 1</a> · pools and isolation from <a href="08-part-3-worker-pools.html">Part 3</a> · fork servers and the slope method from <a href="09-part-4-fuzzing-engine.html#s2">Part 4, section 2</a> · verdict rules from <a href="10-part-5-verdicts.html">Part 5</a>.</div>
+    <div class="recap"><span class="box-label">Uses</span>detection probability and blame from <a href="05-stress-testing.html#s3">page 5</a> · the submit path and waiters from <a href="06-part-1-network-ingestion.html">Part 1</a> · pools and isolation from <a href="08-part-3-worker-pools.html">Part 3</a> · fork servers and the slope method from <a href="09-part-4-fuzzing-engine.html#s2">Part 4, section 2</a> · verdict rules from <a href="10-part-5-verdicts.html">Part 5</a>.</div>
 
     <section id="s1">
       <h2>1. Conditions</h2>
@@ -169,12 +169,12 @@
       <ul>
         <li>The judge-caused false verdicts found in the original engine (byte comparison, ignored exit codes, pipe buffer limits, reference failures blamed on the user) are fixed: 25/25 regression cases vs 15/25 (<a href="#s2">section 2</a>).</li>
         <li>Streaming 10,000 tests through persistent fork servers costs about 0.39 ms per test on a trivial program, about half the original's fork+exec cost (<a href="09-part-4-fuzzing-engine.html#s2">Part 4, section 2</a>).</li>
-        <li>10,000 tests instead of 100 turns a bug hitting 1 input in 1,000 from 9.5% likely to be found into 99.995% (<a href="05-stress-testing.html#s3">prerequisite 5, section 3</a>); the regression case was found at test 711.</li>
+        <li>10,000 tests instead of 100 turns a bug hitting 1 input in 1,000 from 9.5% likely to be found into 99.995% (<a href="05-stress-testing.html#s3">page 5, section 3</a>); the regression case was found at test 711.</li>
         <li>Concurrent jobs queue without slowing each other down, and one broadcast delivered a verdict to 500 waiting clients with no polling (<a href="#s3">sections 3</a>–<a href="#s4">4</a>).</li>
       </ul>
       <h3>Not supported</h3>
       <ul>
-        <li>"Prevents 100% of false negatives": random testing misses bugs with probability \((1-p)^n\), and a wrong oracle can hide any bug (<a href="05-stress-testing.html#s6">prerequisite 5, section 6</a>).</li>
+        <li>"Prevents 100% of false negatives": random testing misses bugs with probability \((1-p)^n\), and a wrong oracle can hide any bug (<a href="05-stress-testing.html#s6">page 5, section 6</a>).</li>
         <li>"Guarantees low latency": there's no bound; per-test time grows with the programs' own work (964 µs for sort-1000), and a busy queue adds whole job durations.</li>
         <li>Anything about the live Gemini integration: it was never called.</li>
         <li>Behaviour under hostile code: there's no sandbox.</li>
@@ -188,11 +188,19 @@
       </ol>
     </section>
 
-    <div class="recap"><span class="box-label">Carried forward</span>This is the last page. Every number here is also in <code>README.md</code> and in raw form in <code>bench/results/</code>.</div>
+    <section id="check">
+      <h2>Check yourself</h2>
+      <details class="q"><summary>How was the per-test cost of each engine measured, and why subtract the 100-test run?</summary><p>(T at 10,000 tests − T at 100 tests) ÷ 9,900. Both runs share the fixed costs (compiling, starting processes, HTTP), so subtracting cancels them and leaves the cost per extra test.</p></details>
+      <details class="q"><summary>The original scored 15/25 and the new server 25/25. Why is "40% more accurate" a bad way to say it?</summary><p>With 25 hand-written cases each case is 4 points, the cases were written after auditing the original, and one tests a feature the original never had. Name the fixed failure modes instead.</p></details>
+      <details class="q"><summary>Why did the first benchmark runs show 8 jobs taking 180 s?</summary><p>The laptop went into maintenance sleep, freezing the VM, and the client's wall clock jumped when the VM clock was corrected. The server's monotonic timings were normal. The fix: monotonic client timers, caffeinate, and a pmset check after every step.</p></details>
+      <details class="q"><summary>What would make the evidence stronger?</summary><p>Real judged submissions as an external test set, native Linux hardware with repeated runs, ThreadSanitizer, and at least one real LLM request.</p></details>
+    </section>
+
+    <div class="recap"><span class="box-label">Carried forward</span>Every number here is also in <code>README.md</code> and in raw form in <code>bench/results/</code>. Next: every claim in the study notes that the code doesn't back.</div>
   </main>
   <div class="pager">
     <a href="10-part-5-verdicts.html"><span class="lbl">Back</span>← Part 5 · Verdicts</a>
-    <a class="next" href="index.html"><span class="lbl">Next</span>Contents →</a>
+    <a class="next" href="12-notes-corrected.html"><span class="lbl">Next</span>Your notes, corrected →</a>
   </div>
 </div>
 </body>
