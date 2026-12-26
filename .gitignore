@@ -6,3 +6,4 @@ node_modules
 temp_ticket_*/
 .DS_Store
 __pycache__/
+/test/
